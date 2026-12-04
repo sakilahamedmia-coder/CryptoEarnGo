@@ -1,7 +1,31 @@
+import {
+  getOnlineApiCandidateUrls,
+  getPublicAppBaseUrl,
+  isNonPublicOrigin,
+  setCachedPublicAppUrl
+} from './publicUrl';
 import { handleNativeApiRequest } from './nativeBackend';
-import { getPublicAppBaseUrl, isNonPublicOrigin } from './publicUrl';
 
 let interceptorInstalled = false;
+let transportMode: 'online' | 'local-fallback' = 'online';
+let lastProbeAt = 0;
+const PROBE_COOLDOWN_MS = 30000;
+
+function setTransportMode(nextMode: 'online' | 'local-fallback'): void {
+  const changed = transportMode !== nextMode;
+  transportMode = nextMode;
+  if (changed && typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('ceg-transport-mode', { detail: { mode: nextMode } }));
+    } catch {
+      // ignore event dispatch errors in restricted environments
+    }
+  }
+}
+
+export function isUsingLocalNativeBackend(): boolean {
+  return transportMode === 'local-fallback';
+}
 
 export function isCapacitorNative(): boolean {
   if (typeof window === 'undefined') return false;
@@ -28,6 +52,18 @@ export function isCapacitorNative(): boolean {
   return false;
 }
 
+function setCachedRemoteApiBase(url: string): void {
+  if (typeof window === 'undefined' || !url) return;
+  const trimmed = url.trim().replace(/\/+$/, '');
+  if (!trimmed || isNonPublicOrigin(trimmed) || !/^https?:\/\//i.test(trimmed)) return;
+  try {
+    window.localStorage.setItem('ceg_api_base_url', trimmed);
+  } catch {
+    // ignore storage errors
+  }
+  setCachedPublicAppUrl(trimmed);
+}
+
 export function getRemoteApiBaseUrl(): string {
   try {
     const envBase = (import.meta as any)?.env?.VITE_API_BASE_URL;
@@ -38,21 +74,15 @@ export function getRemoteApiBaseUrl(): string {
     // ignore
   }
 
-  try {
-    if (typeof window !== 'undefined') {
-      const override = window.localStorage.getItem('ceg_api_base_url');
-      if (override && override.trim() && !isNonPublicOrigin(override)) {
-        return override.trim().replace(/\/+$/, '');
+  if (isCapacitorNative()) {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      const origin = window.location.origin.replace(/\/+$/, '');
+      if (/^https?:\/\//i.test(origin) && !isNonPublicOrigin(origin)) {
+        return origin;
       }
     }
-  } catch {
-    // ignore
-  }
-
-  // Inside Android/iOS Capacitor APKs, route all API & SSE traffic to the live Cloud server
-  // so mobile users and Admin Panel stay synced in real time across devices.
-  if (isCapacitorNative()) {
-    return getPublicAppBaseUrl();
+    const candidates = getOnlineApiCandidateUrls();
+    return candidates[0] || getPublicAppBaseUrl();
   }
 
   return '';
@@ -101,7 +131,7 @@ async function fetchWithTimeout(
   baseFetch: typeof fetch,
   targetUrl: RequestInfo | URL,
   init?: RequestInit,
-  timeoutMs = 10000
+  timeoutMs = 15000
 ): Promise<Response> {
   if (init?.signal || typeof AbortController === 'undefined') {
     return baseFetch(targetUrl, init);
@@ -112,6 +142,88 @@ async function fetchWithTimeout(
     return await baseFetch(targetUrl, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
+  }
+}
+
+function isHtmlOrGatewayFailure(res: Response): boolean {
+  if (res.type === 'opaqueredirect' || res.status === 0 || (res.status >= 300 && res.status < 400)) {
+    return true;
+  }
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  return res.status >= 502 || ct.includes('text/html');
+}
+
+function buildOnlineErrorResponse(message: string, status = 503): Response {
+  return new Response(
+    JSON.stringify({
+      error: message,
+      offline: true
+    }),
+    {
+      status,
+      headers: {
+        'Content-Type': 'application/json'
+      }
+    }
+  );
+}
+
+function getNativeCandidateUrls(): string[] {
+  const urls: string[] = [];
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const origin = window.location.origin.replace(/\/+$/, '');
+    if (/^https?:\/\//i.test(origin) && !isNonPublicOrigin(origin)) {
+      urls.push(origin);
+    }
+  }
+  for (const candidate of getOnlineApiCandidateUrls()) {
+    if (!urls.includes(candidate)) {
+      urls.push(candidate);
+    }
+  }
+  return urls;
+}
+
+export async function probeOnlineApiBaseUrl(): Promise<string> {
+  const baseFetch =
+    nativeFetchRef ||
+    (typeof window !== 'undefined' && typeof window.fetch === 'function' ? window.fetch.bind(window) : undefined);
+  if (!baseFetch) return getRemoteApiBaseUrl();
+
+  if (!isCapacitorNative()) {
+    setTransportMode('online');
+    return '';
+  }
+
+  lastProbeAt = Date.now();
+  const candidates = getNativeCandidateUrls();
+  if (candidates.length === 0) {
+    setTransportMode('local-fallback');
+    return getRemoteApiBaseUrl();
+  }
+
+  try {
+    const workingBase = await Promise.any(
+      candidates.map(async (base) => {
+        const res = await fetchWithTimeout(
+          baseFetch,
+          `${base}/api/health`,
+          { method: 'GET', redirect: 'manual' },
+          2500
+        );
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          return base;
+        }
+        throw new Error('Not JSON health response');
+      })
+    );
+    setTransportMode('online');
+    setCachedRemoteApiBase(workingBase);
+    return workingBase;
+  } catch {
+    setTransportMode('local-fallback');
+    return getRemoteApiBaseUrl();
   }
 }
 
@@ -129,33 +241,83 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
 
   const native = isCapacitorNative();
-  const remoteBase = getRemoteApiBaseUrl();
 
-  // Only bypass network if running natively without any reachable remote base or if fetch is missing
-  if (!baseFetch || (native && !remoteBase)) {
-    return handleNativeApiRequest(apiPath, init);
+  if (!native) {
+    if (!baseFetch) {
+      return buildOnlineErrorResponse('Network transport unavailable. Please connect to the internet.');
+    }
+
+    const remoteBase = getRemoteApiBaseUrl();
+    const attemptTargets = remoteBase ? [`${remoteBase}${apiPath}`, apiPath] : [apiPath, apiPath];
+
+    for (let idx = 0; idx < attemptTargets.length; idx++) {
+      const target = attemptTargets[idx];
+      const isSameOrigin = target.startsWith('/');
+      const requestInit: RequestInit = {
+        ...init,
+        credentials: init?.credentials || (isSameOrigin ? 'same-origin' : 'omit')
+      };
+
+      try {
+        const res = await fetchWithTimeout(baseFetch, target, requestInit, 15000);
+        if (!isHtmlOrGatewayFailure(res)) {
+          setTransportMode('online');
+          return res;
+        }
+      } catch {
+        // Retry next attempt after brief pause
+      }
+
+      if (idx === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+    }
+
+    return buildOnlineErrorResponse(
+      'Unable to reach the backend server right now. Please check your connection and try again.'
+    );
   }
 
-  const targetUrl = remoteBase ? `${remoteBase}${apiPath}` : input;
+  // Native Capacitor APK: if recent probe confirmed remote hosts are behind interactive auth proxy or offline,
+  // respond immediately via built-in engine instead of blocking Sign-In / Wallet actions with repeated multi-second timeouts.
+  const recentlyProbedLocal =
+    transportMode === 'local-fallback' &&
+    lastProbeAt > 0 &&
+    Date.now() - lastProbeAt < PROBE_COOLDOWN_MS;
 
-  try {
-    const response = native
-      ? await fetchWithTimeout(baseFetch, targetUrl, init, 10000)
-      : await baseFetch(targetUrl, init);
-    const contentType = (response.headers.get('content-type') || '').toLowerCase();
-
-    // Fall back to on-device engine only if upstream gateway/static host failed to serve /api/* (502/503/504 or HTML page)
-    if (native && (response.status >= 502 || contentType.includes('text/html'))) {
-      return handleNativeApiRequest(apiPath, init);
+  if (baseFetch && !recentlyProbedLocal) {
+    const candidates = getNativeCandidateUrls();
+    for (const base of candidates) {
+      try {
+        const isCurrentOrigin =
+          typeof window !== 'undefined' &&
+          window.location?.origin?.replace(/\/+$/, '') === base;
+        const response = await fetchWithTimeout(
+          baseFetch,
+          `${base}${apiPath}`,
+          {
+            ...init,
+            redirect: 'manual',
+            credentials: init?.credentials || (isCurrentOrigin ? 'include' : 'omit')
+          },
+          3000
+        );
+        if (isHtmlOrGatewayFailure(response)) {
+          continue;
+        }
+        setTransportMode('online');
+        lastProbeAt = Date.now();
+        setCachedRemoteApiBase(base);
+        return response;
+      } catch {
+        // Try next live online endpoint
+      }
     }
-    return response;
-  } catch (err) {
-    // If the device is completely offline, keep the app responsive via local fallback
-    if (native) {
-      return handleNativeApiRequest(apiPath, init);
-    }
-    throw err;
+    lastProbeAt = Date.now();
   }
+
+  setTransportMode('local-fallback');
+  return handleNativeApiRequest(apiPath, init);
 }
 
 export function installApiFetchInterceptor(): void {
@@ -164,7 +326,6 @@ export function installApiFetchInterceptor(): void {
   }
   interceptorInstalled = true;
 
-  // Never override window.fetch on standard web runtime when no remote base is needed
   const remoteBase = getRemoteApiBaseUrl();
   if (!isCapacitorNative() && !remoteBase) {
     return;

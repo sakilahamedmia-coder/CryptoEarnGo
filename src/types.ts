@@ -51,13 +51,21 @@ export interface User {
   lastLoginAt: string;
 }
 
+export interface ProductCustomOptionGroup {
+  name: string;
+  values: string[];
+}
+
 export interface Product {
   id: string;
   title: string;
   description: string;
-  price: number; // in USDT
-  dailyRewardAmount: number; // Daily USDT earning claimable after purchase
-  durationDays: number; // Validity duration in days (default 30)
+  price: number; // Current sale price in USDT
+  originalPrice?: number; // Optional crossed-out MRP in USDT
+  deliveryCharge?: number; // Optional per-product delivery charge override in USDT
+  customOptions?: ProductCustomOptionGroup[]; // Selectable variants (Color, Size, Model, etc.)
+  dailyRewardAmount?: number; // Legacy optional field
+  durationDays?: number; // Legacy optional field
   image: string;
   category: string;
   stock: number;
@@ -67,6 +75,16 @@ export interface Product {
 }
 
 export type OrderStatus = 'completed' | 'processing' | 'cancelled';
+export type OrderPaymentMode = 'full' | 'delivery_only';
+
+export interface OrderShippingInfo {
+  fullName: string;
+  phone: string;
+  city: string;
+  address: string;
+  postalCode?: string;
+  note?: string;
+}
 
 export interface Order {
   id: string;
@@ -74,14 +92,34 @@ export interface Order {
   userEmail: string;
   productId: string;
   productTitle: string;
-  productPrice: number;
-  dailyRewardAmount: number;
-  durationDays: number;
-  daysClaimed: number;
-  totalEarnedFromOrder: number;
+  productPrice: number; // Subtotal (unitPrice * quantity)
+  unitPrice?: number;
+  quantity?: number;
+  selectedOptions?: Record<string, string>;
+  dailyRewardAmount?: number;
+  durationDays?: number;
+  daysClaimed?: number;
+  totalEarnedFromOrder?: number;
   lastClaimedAt?: string;
-  expiresAt: string;
+  expiresAt?: string;
   status: OrderStatus;
+  paymentMode?: OrderPaymentMode;
+  deliveryCharge?: number;
+  paidAmount?: number;
+  dueOnDelivery?: number;
+  shippingInfo?: OrderShippingInfo;
+  createdAt: string;
+}
+
+export interface ProductComment {
+  id: string;
+  productId: string;
+  userId: string;
+  userName: string;
+  userAvatar: string;
+  isVerified?: boolean;
+  rating: number;
+  comment: string;
   createdAt: string;
 }
 
@@ -119,16 +157,37 @@ export interface DepositRequest {
 
 export type WithdrawalStatus = 'pending' | 'approved' | 'rejected';
 
+export interface WithdrawalMethodConfig {
+  id: string;
+  name: string;
+  shortLabel: string;
+  logoKey: string;
+  accountNumber: string;
+  minWithdrawal: number;
+  feePercent: number;
+  estimatedTime: string;
+  accountLabel?: string;
+  accountPlaceholder?: string;
+  enabled: boolean;
+}
+
 export interface WithdrawalRequest {
   id: string;
   userId: string;
   userName: string;
   userEmail: string;
-  amount: number; // USDT
-  network: 'USDT BEP-20';
+  amount: number; // USDT equivalent deducted from wallet
+  network: string;
+  methodId?: string;
   toAddress: string;
-  fee: number;
-  finalAmount: number;
+  fee: number; // USDT equivalent of charge
+  finalAmount: number; // USDT equivalent net
+  currency?: 'BDT' | 'USDT';
+  amountBdt?: number; // Gross requested amount in BDT
+  feeBdt?: number; // Transaction charge in BDT
+  finalAmountBdt?: number; // Net BDT payout sent to bKash/Nagad/Rocket/Upay
+  feePercent?: number; // Transaction charge % applied
+  bdtRate?: number; // USDT -> BDT conversion rate used
   status: WithdrawalStatus;
   txHash?: string;
   notes?: string;
@@ -253,6 +312,10 @@ export interface SystemSettings {
   usdtBep20Address: string;
   minDeposit: number;
   depositNetworks?: DepositNetworkConfig[];
+  withdrawalMethods?: WithdrawalMethodConfig[];
+  withdrawalsEnabled?: boolean;
+  bdtExchangeRate?: number;
+  minWithdrawalBdt?: number;
   minWithdrawal: number;
   withdrawalFeePercent: number;
   referralCommissionPercent: number;
@@ -271,6 +334,9 @@ export interface SystemSettings {
   announcement: string;
   maintenanceMode: boolean;
   companyInfo?: CompanyProfileInfo;
+  binancePayInitialized?: boolean;
+  bdBankingDepositInitialized?: boolean;
+  productDeliveryCharge?: number;
 }
 
 export interface AdminStats {

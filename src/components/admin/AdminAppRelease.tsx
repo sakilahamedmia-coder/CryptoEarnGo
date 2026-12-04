@@ -1,17 +1,27 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
+import { apiFetch } from '../../utils/apiTransport';
 import {
   Smartphone,
   Download,
-  Upload,
+  RefreshCw,
   Save,
   FileCode,
   ShieldCheck
 } from 'lucide-react';
 import { buildApkDownloadUrl, resolveAbsoluteApkUrl, PRODUCTION_APP_URL } from '../../utils/publicUrl';
 
+interface ApkSummaryInfo {
+  exists: boolean;
+  sizeBytes?: number;
+  updatedAt?: string;
+  sha256?: string;
+  bundleScript?: string;
+  upToDateWithDist?: boolean;
+}
+
 export const AdminAppRelease: React.FC = () => {
-  const { settings, updateSettings, addToast } = useApp();
+  const { settings, updateSettings, addToast, adminToken, currentUser } = useApp();
 
   const [version, setVersion] = useState(settings?.appVersion || 'v2.4.1');
   const [downloadUrl, setDownloadUrl] = useState(
@@ -22,7 +32,31 @@ export const AdminAppRelease: React.FC = () => {
       'Enhanced real-time security, faster USDT BEP-20 confirmations, modern Android UI animations, and instant transaction notifications.'
   );
   const [forceUpdate, setForceUpdate] = useState(settings?.forceUpdate || false);
-  const [isSimulatingUpload, setIsSimulatingUpload] = useState(false);
+  const [isSyncingApk, setIsSyncingApk] = useState(false);
+  const [apkInfo, setApkInfo] = useState<ApkSummaryInfo | null>(null);
+
+  const loadApkInfo = useCallback(async () => {
+    if (!adminToken) return;
+    try {
+      const headers: Record<string, string> = {
+        'x-admin-token': adminToken,
+        ...(currentUser?.id ? { 'x-user-id': currentUser.id } : {})
+      };
+      const res = await apiFetch('/api/admin/apk/info', { headers });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.apk) {
+          setApkInfo(json.apk);
+        }
+      }
+    } catch {
+      // ignore non-blocking inspection fetch
+    }
+  }, [adminToken, currentUser?.id]);
+
+  useEffect(() => {
+    loadApkInfo();
+  }, [loadApkInfo]);
 
   useEffect(() => {
     if (settings) {
@@ -48,15 +82,32 @@ export const AdminAppRelease: React.FC = () => {
     });
   };
 
-  const handleSimulateApkUpload = () => {
-    setIsSimulatingUpload(true);
-    setTimeout(() => {
-      setIsSimulatingUpload(false);
-      const nextVer = `v2.4.${Math.floor(Math.random() * 10) + 2}`;
-      setVersion(nextVer);
-      setDownloadUrl(buildApkDownloadUrl(nextVer));
-      addToast(`New Android APK package uploaded and checksum verified (${nextVer})! Click Save to publish.`, 'success');
-    }, 1500);
+  const handleSyncLatestIntoApk = async () => {
+    setIsSyncingApk(true);
+    try {
+      const headers: Record<string, string> = {
+        ...(adminToken ? { 'x-admin-token': adminToken } : {}),
+        ...(currentUser?.id ? { 'x-user-id': currentUser.id } : {})
+      };
+      const res = await apiFetch('/api/admin/apk/sync', { method: 'POST', headers });
+      const data = await res.json();
+      if (res.ok && data.apk) {
+        setApkInfo(data.apk);
+        if (!downloadUrl.trim()) {
+          setDownloadUrl(buildApkDownloadUrl(version));
+        }
+        addToast(
+          `Latest build synced & signed directly into APK (${data.apk.bundleScript || 'verified'})!`,
+          'success'
+        );
+      } else {
+        addToast(data.error || 'Could not sync APK package.', 'error');
+      }
+    } catch (err: any) {
+      addToast(err?.message || 'APK sync failed.', 'error');
+    } finally {
+      setIsSyncingApk(false);
+    }
   };
 
   return (
@@ -68,7 +119,7 @@ export const AdminAppRelease: React.FC = () => {
           <span>Android App Release & APK Version Control</span>
         </h1>
         <p className="text-xs text-slate-400 mt-1">
-          Deploy new application version updates to all connected Android mobile clients with automated in-app download prompts.
+          Deploy new application version updates directly into the signed Android APK binary with automated download links.
         </p>
       </div>
 
@@ -118,7 +169,7 @@ export const AdminAppRelease: React.FC = () => {
 
           <div className="space-y-1">
             <label className="text-[11px] font-bold text-slate-400 block">
-              Release Notes & What's New:
+              Release Notes & What&apos;s New:
             </label>
             <textarea
               rows={4}
@@ -148,20 +199,20 @@ export const AdminAppRelease: React.FC = () => {
             />
           </div>
 
-          {/* Simulate APK File Upload */}
-          <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
+          {/* Real Live APK Repackage & Sign */}
+          <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center space-x-2 text-xs text-slate-400">
               <FileCode className="w-4 h-4 text-emerald-400" />
-              <span>Package: com.cryptoearngo.app (Signed Release)</span>
+              <span>Package: com.cryptoearngo.app (v1 + v2 Signed APK)</span>
             </div>
             <button
               type="button"
-              disabled={isSimulatingUpload}
-              onClick={handleSimulateApkUpload}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 flex items-center space-x-1.5 transition-colors"
+              disabled={isSyncingApk}
+              onClick={handleSyncLatestIntoApk}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 flex items-center space-x-1.5 transition-colors disabled:opacity-50"
             >
-              <Upload className="w-3.5 h-3.5 text-amber-400" />
-              <span>{isSimulatingUpload ? 'Signing APK...' : 'Upload New APK Binary'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 text-amber-400 ${isSyncingApk ? 'animate-spin' : ''}`} />
+              <span>{isSyncingApk ? 'Packaging & Signing APK...' : 'Sync Latest Build Into APK'}</span>
             </button>
           </div>
         </form>
@@ -182,16 +233,21 @@ export const AdminAppRelease: React.FC = () => {
             </div>
 
             <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-1">
-              <span className="text-[10px] text-slate-500 uppercase font-bold block">Target Platform</span>
-              <span className="text-xs font-bold text-white">
-                Android 8.0+ (API Level 26 to 35)
+              <span className="text-[10px] text-slate-500 uppercase font-bold block">Bundled App Package</span>
+              <span className="text-xs font-bold text-emerald-400 font-mono block truncate">
+                {apkInfo?.bundleScript ? `${apkInfo.bundleScript} (${((apkInfo.sizeBytes || 0) / (1024 * 1024)).toFixed(2)} MB)` : 'Synced & Ready'}
               </span>
+              {apkInfo?.sha256 && (
+                <span className="text-[10px] text-slate-500 font-mono block truncate">
+                  SHA256: {apkInfo.sha256.slice(0, 16)}...
+                </span>
+              )}
             </div>
 
             <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-1">
-              <span className="text-[10px] text-slate-500 uppercase font-bold block">Smart Contract Node</span>
-              <span className="text-xs font-bold text-emerald-400 font-mono truncate block">
-                BSC BEP-20 (Chain ID 56)
+              <span className="text-[10px] text-slate-500 uppercase font-bold block">Target Platform</span>
+              <span className="text-xs font-bold text-white">
+                Android 7.0+ (API Level 24 to 36)
               </span>
             </div>
           </div>

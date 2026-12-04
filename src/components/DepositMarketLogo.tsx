@@ -225,6 +225,32 @@ export const DEPOSIT_LOGO_PRESETS: DepositLogoPreset[] = [
     defaultExplorerTxBase: 'https://nagad.com.bd/'
   },
   {
+    key: 'rocket',
+    label: 'Rocket',
+    defaultId: 'ROCKET',
+    defaultCode: 'Rocket (BDT/USDT)',
+    defaultName: 'Rocket Mobile Banking',
+    defaultShortLabel: 'Rocket Market',
+    defaultMinDeposit: 5,
+    defaultEstimatedTime: '~3 mins',
+    defaultConfirmations: 'TrxID Verification',
+    defaultFeeLabel: '0%',
+    defaultExplorerTxBase: 'https://www.dutchbanglabank.com/'
+  },
+  {
+    key: 'upay',
+    label: 'Upay',
+    defaultId: 'UPAY',
+    defaultCode: 'Upay (BDT/USDT)',
+    defaultName: 'Upay Agent / Personal',
+    defaultShortLabel: 'Upay Market',
+    defaultMinDeposit: 5,
+    defaultEstimatedTime: '~3 mins',
+    defaultConfirmations: 'TrxID Verification',
+    defaultFeeLabel: '0%',
+    defaultExplorerTxBase: 'https://www.upaybd.com/'
+  },
+  {
     key: 'usdt',
     label: 'Tether USDT (Generic)',
     defaultId: 'USDT_MARKET',
@@ -257,6 +283,8 @@ export function resolveDepositLogoKey(
 function matchLogoText(text: string): string {
   if (text.includes('bkash')) return 'bkash';
   if (text.includes('nagad')) return 'nagad';
+  if (text.includes('rocket') || text.includes('dbbl')) return 'rocket';
+  if (text.includes('upay')) return 'upay';
   if (text.includes('binance')) return 'binance';
   if (text.includes('bybit')) return 'bybit';
   if (text.includes('okx')) return 'okx';
@@ -444,31 +472,42 @@ export const DepositMarketLogo: React.FC<{
 
     case 'bkash':
       return (
-        <svg viewBox="0 0 32 32" fill="none" className={className} aria-label="bKash Logo">
-          <circle cx="16" cy="16" r="16" fill="#E2136E" />
-          <path d="M8.5 11.2L15.8 7.5L19.4 14.3L12.6 15.8L8.5 11.2Z" fill="#FFFFFF" />
-          <path d="M19.4 14.3L24.5 11.5L21.1 17.8L15.8 18.2L19.4 14.3Z" fill="#FFD1E4" />
-          <path d="M12.6 15.8L19.4 14.3L15.4 24.5L11.2 19.8L12.6 15.8Z" fill="#FFFFFF" />
-          <path d="M6.8 13.8L12.6 15.8L11.2 19.8L6.8 13.8Z" fill="#FFB3D2" />
-        </svg>
+        <img
+          src="/assets/aistudio/1701670291bKash-App-Logo-PNG_d4690375.png"
+          alt="bKash Logo"
+          referrerPolicy="no-referrer"
+          className={`${className} object-cover bg-[#E2136E] rounded-lg`}
+        />
       );
 
     case 'nagad':
       return (
-        <svg viewBox="0 0 32 32" fill="none" className={className} aria-label="Nagad Logo">
-          <defs>
-            <linearGradient id="nagadMarketGrad" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#F7941D" />
-              <stop offset="100%" stopColor="#ED1C24" />
-            </linearGradient>
-          </defs>
-          <circle cx="16" cy="16" r="16" fill="url(#nagadMarketGrad)" />
-          <circle cx="16" cy="16" r="8.5" stroke="#FFFFFF" strokeWidth="2.1" />
-          <path
-            d="M16 9.5C18.3 12.1 19.5 14.4 19.5 16.5C19.5 18.8 17.9 20.6 16 20.6C14.1 20.6 12.5 18.8 12.5 16.5C12.5 14.9 13.3 13.4 14.6 12.1C14.8 13.6 15.5 14.6 16.4 15.1C16.1 13.4 15.8 11.6 16 9.5Z"
-            fill="#FFFFFF"
-          />
-        </svg>
+        <img
+          src="/assets/aistudio/plugin-3_a5692336.png"
+          alt="Nagad Logo"
+          referrerPolicy="no-referrer"
+          className={`${className} object-cover bg-[#F15A24] rounded-lg`}
+        />
+      );
+
+    case 'rocket':
+      return (
+        <img
+          src="/assets/aistudio/1796299865391_c76d086f.jpg"
+          alt="Rocket Logo"
+          referrerPolicy="no-referrer"
+          className={`${className} object-contain bg-white rounded-lg p-0.5`}
+        />
+      );
+
+    case 'upay':
+      return (
+        <img
+          src="/assets/aistudio/1796299890357_ba019587.jpg"
+          alt="Upay Logo"
+          referrerPolicy="no-referrer"
+          className={`${className} object-contain bg-white rounded-lg p-0.5`}
+        />
       );
 
     case 'usdt':

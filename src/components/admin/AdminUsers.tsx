@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { apiFetch } from '../../utils/apiTransport';
 import { VerifiedBadge } from '../VerifiedBadge';
 import { VolumeVBadge } from '../VolumeVBadge';
-import { CountryFlag, getCountryByCode } from '../CountrySelector';
+import { CountryFlag, COUNTRY_OPTIONS, getCountryByCode } from '../CountrySelector';
 import {
   Users,
   Search,
@@ -13,6 +13,7 @@ import {
   PauseCircle,
   PlayCircle,
   Eye,
+  EyeOff,
   FileText,
   DollarSign,
   ArrowDownToLine,
@@ -23,12 +24,15 @@ import {
   BadgeCheck,
   Sparkles,
   UserCheck,
+  UserPlus,
+  Mail,
+  Lock,
   Edit3
 } from 'lucide-react';
 import { User } from '../../types';
 
 export const AdminUsers: React.FC = () => {
-  const { allUsers, updateUserStatus, toggleUserVerified, updateVerifiedUserId, addToast, adminToken, currentUser } = useApp();
+  const { allUsers, createVerifiedUser, updateUserStatus, toggleUserVerified, updateVerifiedUserId, addToast, adminToken, currentUser } = useApp();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended' | 'banned'>('all');
@@ -44,6 +48,18 @@ export const AdminUsers: React.FC = () => {
   const [editIdTarget, setEditIdTarget] = useState<User | null>(null);
   const [newUserIdInput, setNewUserIdInput] = useState('');
   const [isSavingUserId, setIsSavingUserId] = useState(false);
+
+  // Create Verified Account dialog state
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [createName, setCreateName] = useState('');
+  const [createEmail, setCreateEmail] = useState('');
+  const [createPassword, setCreatePassword] = useState('');
+  const [showCreatePassword, setShowCreatePassword] = useState(false);
+  const [createCountry, setCreateCountry] = useState('BD');
+  const [createCustomId, setCreateCustomId] = useState('');
+  const [createIsVerified, setCreateIsVerified] = useState(true);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [isCreatingUser, setIsCreatingUser] = useState(false);
 
   const filteredUsers = allUsers.filter(u => {
     const matchesStatus = statusFilter === 'all' || u.status === statusFilter;
@@ -110,6 +126,60 @@ export const AdminUsers: React.FC = () => {
     setBanUserTarget(null);
   };
 
+  const resetCreateForm = () => {
+    setCreateName('');
+    setCreateEmail('');
+    setCreatePassword('');
+    setShowCreatePassword(false);
+    setCreateCountry('BD');
+    setCreateCustomId('');
+    setCreateIsVerified(true);
+    setCreateError(null);
+  };
+
+  const handleOpenCreateModal = () => {
+    resetCreateForm();
+    setIsCreateModalOpen(true);
+  };
+
+  const handleCreateVerifiedAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreateError(null);
+
+    const cleanName = createName.trim();
+    const cleanEmail = createEmail.trim().toLowerCase();
+    if (!cleanName) {
+      setCreateError('Please enter a full name.');
+      return;
+    }
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setCreateError('Please enter a valid email address.');
+      return;
+    }
+    if (createPassword.length < 6) {
+      setCreateError('Password must be at least 6 characters long.');
+      return;
+    }
+
+    setIsCreatingUser(true);
+    const res = await createVerifiedUser({
+      name: cleanName,
+      email: cleanEmail,
+      password: createPassword,
+      country: createIsVerified && createCountry ? createCountry : undefined,
+      customUserId: createCustomId.trim() || undefined,
+      isVerified: createIsVerified
+    });
+    setIsCreatingUser(false);
+
+    if (res.success) {
+      setIsCreateModalOpen(false);
+      resetCreateForm();
+    } else if (res.error) {
+      setCreateError(res.error);
+    }
+  };
+
   const isExactIdMatch = allUsers.some(u => u.id.toLowerCase() === search.trim().toLowerCase());
 
   return (
@@ -126,7 +196,15 @@ export const AdminUsers: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center space-x-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={handleOpenCreateModal}
+            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white font-black text-xs shadow-lg shadow-blue-600/25 flex items-center space-x-1.5 transition-all whitespace-nowrap"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Create Verified Account</span>
+          </button>
           <span className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300">
             Total Users: <strong className="text-white">{allUsers.length}</strong>
           </span>
@@ -692,6 +770,176 @@ export const AdminUsers: React.FC = () => {
                   className="flex-1 min-h-[44px] py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 text-xs font-black shadow-md shadow-amber-500/20 disabled:opacity-50 transition-all"
                 >
                   {isSavingUserId ? 'Saving...' : 'Save New ID'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CREATE VERIFIED ACCOUNT MODAL (EMAIL & PASSWORD) */}
+      {isCreateModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-blue-500/35 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center space-x-2">
+                <div className="w-8 h-8 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-sky-400">
+                  <UserPlus className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white flex items-center space-x-1.5">
+                    <span>Create Verified User Account</span>
+                    <VerifiedBadge size="sm" />
+                  </h3>
+                  <p className="text-[10px] text-slate-400">
+                    Provision an email &amp; password login with immediate verification badge
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCreateModalOpen(false)}
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-white rounded-lg"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {createError && (
+              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs font-semibold text-rose-300">
+                {createError}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateVerifiedAccount} className="space-y-3.5">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 block">
+                  Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={createName}
+                  onChange={(e) => setCreateName(e.target.value)}
+                  placeholder="e.g. Rahim Official Agent"
+                  className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 flex items-center space-x-1">
+                  <Mail className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Login Email Address *</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={createEmail}
+                  onChange={(e) => setCreateEmail(e.target.value)}
+                  placeholder="verified.user@example.com"
+                  className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 flex items-center space-x-1">
+                  <Lock className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Account Password (min 6 characters) *</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type={showCreatePassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={createPassword}
+                    onChange={(e) => setCreatePassword(e.target.value)}
+                    placeholder="Enter login password..."
+                    className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl pl-3 pr-10 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCreatePassword((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+                    aria-label={showCreatePassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showCreatePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-300 block">
+                    Country Flag (Verified Only)
+                  </label>
+                  <div className="flex items-center space-x-2">
+                    <CountryFlag code={createCountry} className="w-6 h-4 shrink-0" />
+                    <select
+                      value={createCountry}
+                      onChange={(e) => setCreateCountry(e.target.value)}
+                      disabled={!createIsVerified}
+                      className="w-full min-h-[40px] bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white font-semibold focus:outline-none focus:border-sky-400 disabled:opacity-50"
+                    >
+                      <option value="">None</option>
+                      {COUNTRY_OPTIONS.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.name} ({c.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-300 block">
+                    Custom User ID (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={createCustomId}
+                    onChange={(e) => setCreateCustomId(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))}
+                    placeholder="Auto (CEG-XXXXXX)"
+                    className="w-full min-h-[40px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono font-bold text-amber-300 placeholder-slate-500 focus:outline-none focus:border-sky-400 uppercase"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
+                <div className="flex items-center space-x-2">
+                  <VerifiedBadge size="sm" />
+                  <div>
+                    <span className="text-xs font-bold text-white block">Grant Verified Blue Badge</span>
+                    <span className="text-[10px] text-slate-400">
+                      Allows Agent visibility, Country Flag, and verified trust status
+                    </span>
+                  </div>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={createIsVerified}
+                    onChange={(e) => setCreateIsVerified(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-10 h-5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-600"></div>
+                </label>
+              </div>
+
+              <div className="flex space-x-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateModalOpen(false)}
+                  className="flex-1 min-h-[44px] py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreatingUser}
+                  className="flex-1 min-h-[44px] py-2 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-500 hover:to-sky-400 text-white text-xs font-black shadow-md shadow-blue-600/25 disabled:opacity-50 transition-all"
+                >
+                  {isCreatingUser ? 'Creating...' : 'Create Verified Account'}
                 </button>
               </div>
             </form>

@@ -1,9 +1,13 @@
 export const DEFAULT_PUBLIC_APP_URL =
   'https://ais-dev-3ss5cnaatd5c5lkz7gr5wj-857917240172.asia-northeast1.run.app';
 
+export const SHARED_PUBLIC_APP_URL =
+  'https://ais-pre-3ss5cnaatd5c5lkz7gr5wj-857917240172.asia-northeast1.run.app';
+
 export const PRODUCTION_APP_URL = DEFAULT_PUBLIC_APP_URL;
 
 const PUBLIC_URL_CACHE_KEY = 'ceg_public_app_url';
+const API_BASE_CACHE_KEY = 'ceg_api_base_url';
 
 export function isNonPublicOrigin(urlOrOrigin: string): boolean {
   const lower = String(urlOrOrigin || '').trim().toLowerCase();
@@ -27,6 +31,42 @@ export function setCachedPublicAppUrl(url?: string | null): void {
   } catch {
     // ignore storage errors
   }
+}
+
+export function getOnlineApiCandidateUrls(): string[] {
+  const candidates: string[] = [];
+  const pushCandidate = (raw?: string | null) => {
+    const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+    if (!trimmed || isNonPublicOrigin(trimmed) || !/^https?:\/\//i.test(trimmed)) return;
+    if (!candidates.includes(trimmed)) {
+      candidates.push(trimmed);
+    }
+  };
+
+  try {
+    const metaEnv = (import.meta as any)?.env;
+    pushCandidate(metaEnv?.VITE_API_BASE_URL);
+    pushCandidate(metaEnv?.VITE_PUBLIC_APP_URL);
+    pushCandidate(metaEnv?.VITE_APP_URL);
+  } catch {
+    // ignore
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      pushCandidate(window.localStorage.getItem(API_BASE_CACHE_KEY));
+      pushCandidate(window.localStorage.getItem(PUBLIC_URL_CACHE_KEY));
+    } catch {
+      // ignore
+    }
+  }
+
+  // Prefer shared public Cloud Run endpoint when accessed externally (e.g. installed Android APK),
+  // then fall back to primary dev Cloud Run endpoint.
+  pushCandidate(SHARED_PUBLIC_APP_URL);
+  pushCandidate(DEFAULT_PUBLIC_APP_URL);
+
+  return candidates;
 }
 
 export function getPublicAppBaseUrl(baseUrlOverride?: string): string {

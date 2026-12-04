@@ -14,13 +14,17 @@ import {
   VideoBanner,
   SystemSettings,
   DepositNetworkConfig,
+  WithdrawalMethodConfig,
   PaymentMethodBadge,
   PublicUserProfile,
   VerifiedAgent,
   AdminStats,
   NotificationLog,
   CompanyLicenseDocument,
-  CompanyProfileInfo
+  CompanyProfileInfo,
+  OrderPaymentMode,
+  OrderShippingInfo,
+  ProductComment
 } from '../types';
 import { resolveAbsoluteApkUrl, normalizeReferralCodeInput } from './publicUrl';
 
@@ -90,6 +94,7 @@ interface NativeDatabaseSchema {
   users: User[];
   userPasswords: Record<string, string>;
   products: Product[];
+  productComments: ProductComment[];
   orders: Order[];
   deposits: DepositRequest[];
   withdrawals: WithdrawalRequest[];
@@ -179,8 +184,167 @@ const DEFAULT_DEPOSIT_NETWORKS: DepositNetworkConfig[] = [
     feeLabel: '0 USDT',
     explorerTxBase: 'https://etherscan.io/tx/',
     enabled: true
+  },
+  {
+    id: 'BINANCE_PAY',
+    code: 'Binance Pay',
+    name: 'Binance Pay (UID / Pay ID)',
+    shortLabel: 'Binance Pay',
+    logoKey: 'binance',
+    walletAddress: '482910537',
+    minDeposit: 5,
+    estimatedTime: 'Instant (~30 secs)',
+    confirmations: 'Instant Internal Transfer',
+    feeLabel: '0 USDT',
+    explorerTxBase: 'https://www.binance.com/',
+    enabled: true
+  },
+  {
+    id: 'BD_BKASH',
+    code: 'bKash',
+    name: 'bKash (Personal / Agent)',
+    shortLabel: 'bKash',
+    logoKey: 'bkash',
+    walletAddress: '01711000111',
+    minDeposit: 5,
+    estimatedTime: '~3 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://www.bkash.com/',
+    enabled: true
+  },
+  {
+    id: 'BD_NAGAD',
+    code: 'Nagad',
+    name: 'Nagad (Personal / Agent)',
+    shortLabel: 'Nagad',
+    logoKey: 'nagad',
+    walletAddress: '01811000222',
+    minDeposit: 5,
+    estimatedTime: '~3 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://nagad.com.bd/',
+    enabled: true
+  },
+  {
+    id: 'BD_ROCKET',
+    code: 'Rocket',
+    name: 'Rocket (DBBL Mobile Banking)',
+    shortLabel: 'Rocket',
+    logoKey: 'rocket',
+    walletAddress: '019110003334',
+    minDeposit: 5,
+    estimatedTime: '~5 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://www.dutchbanglabank.com/',
+    enabled: true
+  },
+  {
+    id: 'BD_UPAY',
+    code: 'Upay',
+    name: 'Upay (UCB Mobile Banking)',
+    shortLabel: 'Upay',
+    logoKey: 'upay',
+    walletAddress: '01611000444',
+    minDeposit: 5,
+    estimatedTime: '~5 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://www.upaybd.com/',
+    enabled: true
   }
 ];
+
+const DEFAULT_WITHDRAWAL_METHODS: WithdrawalMethodConfig[] = [
+  {
+    id: 'BKASH',
+    name: 'bKash',
+    shortLabel: 'bKash',
+    logoKey: 'bkash',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-15 mins',
+    accountLabel: 'Your bKash Personal Number',
+    accountPlaceholder: '01XXXXXXXXX (11-digit bKash number)',
+    enabled: true
+  },
+  {
+    id: 'NAGAD',
+    name: 'Nagad',
+    shortLabel: 'Nagad',
+    logoKey: 'nagad',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-15 mins',
+    accountLabel: 'Your Nagad Personal Number',
+    accountPlaceholder: '01XXXXXXXXX (11-digit Nagad number)',
+    enabled: true
+  },
+  {
+    id: 'ROCKET',
+    name: 'Rocket',
+    shortLabel: 'Rocket',
+    logoKey: 'rocket',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-20 mins',
+    accountLabel: 'Your Rocket Account Number',
+    accountPlaceholder: '01XXXXXXXXX (11 or 12-digit Rocket number)',
+    enabled: true
+  },
+  {
+    id: 'UPAY',
+    name: 'Upay',
+    shortLabel: 'Upay',
+    logoKey: 'upay',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-15 mins',
+    accountLabel: 'Your Upay Personal Number',
+    accountPlaceholder: '01XXXXXXXXX (11-digit Upay number)',
+    enabled: true
+  }
+];
+
+function normalizeBdWithdrawalMethods(
+  existing?: any[],
+  fallbackMinBdt = 100,
+  fallbackFeePercent = 2.0
+): WithdrawalMethodConfig[] {
+  const existingMap = new Map<string, any>();
+  if (Array.isArray(existing)) {
+    existing.forEach((m) => {
+      if (m && typeof m.id === 'string') {
+        existingMap.set(m.id.trim().toUpperCase(), m);
+      }
+    });
+  }
+  return DEFAULT_WITHDRAWAL_METHODS.map((def) => {
+    const prev = existingMap.get(def.id);
+    if (!prev) {
+      return {
+        ...def,
+        minWithdrawal: Number.isFinite(Number(fallbackMinBdt)) && Number(fallbackMinBdt) >= 1 ? Number(fallbackMinBdt) : def.minWithdrawal,
+        feePercent: Number.isFinite(Number(fallbackFeePercent)) && Number(fallbackFeePercent) >= 0 ? Number(fallbackFeePercent) : def.feePercent
+      };
+    }
+    const prevMin = Number(prev.minWithdrawal);
+    const prevFee = Number(prev.feePercent);
+    return {
+      ...def,
+      enabled: prev.enabled !== undefined ? Boolean(prev.enabled) : def.enabled,
+      minWithdrawal: Number.isFinite(prevMin) && prevMin >= 1 ? Number(prevMin.toFixed(2)) : def.minWithdrawal,
+      feePercent: Number.isFinite(prevFee) && prevFee >= 0 && prevFee <= 50 ? Number(prevFee.toFixed(2)) : def.feePercent,
+      estimatedTime: prev.estimatedTime ? String(prev.estimatedTime).trim().slice(0, 48) : def.estimatedTime
+    };
+  });
+}
 
 function createSeedData(): NativeDatabaseSchema {
   const now = Date.now();
@@ -246,81 +410,120 @@ function createSeedData(): NativeDatabaseSchema {
         role: 'user',
         createdAt: new Date(now - 86400000 * 8).toISOString(),
         lastLoginAt: new Date(now - 86400000 * 2).toISOString()
+      },
+      {
+        id: 'CEG-587823',
+        name: 'Robiul Islam',
+        email: 'robm15394@gmail.com',
+        avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
+        country: 'BD',
+        balance: 1.0,
+        totalEarned: 1.0,
+        totalDeposited: 0,
+        totalWithdrawn: 0,
+        referralCode: 'CEGKSHCY',
+        referralEarnings: 0,
+        referralCount: 0,
+        status: 'active',
+        isVerified: true,
+        paymentBadges: [],
+        firstTaskCompleted: false,
+        firstTaskBonusPaid: false,
+        notificationPrefs: { pushEnabled: true },
+        role: 'user',
+        createdAt: new Date(now).toISOString(),
+        lastLoginAt: new Date(now).toISOString()
       }
     ],
     userPasswords: {
       'demo@cryptoearngo.com': 'password123',
-      'sarah.k@cryptoearngo.com': 'password123'
+      'sarah.k@cryptoearngo.com': 'password123',
+      'robm15394@gmail.com': 'Skakash1521'
     },
     products: [
       {
         id: 'prod-1',
-        title: 'Antminer Cloud Hashrate 10TH/s',
-        description: 'High-efficiency BEP20 cloud compute node bundle with automated daily earning claims for 30 days.',
-        price: 25,
-        dailyRewardAmount: 1.25,
-        durationDays: 30,
-        image: 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=800&q=80',
-        category: 'Mining Node',
+        title: 'AMOLED Smart Watch Pro',
+        description: '1.43-inch ultra-bright AMOLED display, Bluetooth calling, 7-day battery backup, and IP68 water resistance.',
+        price: 29,
+        originalPrice: 39,
+        image: '/src/assets/images/ecommerce_smartwatch_pro_1796305014620.jpg',
+        category: 'Electronics',
         stock: 85,
         isAvailable: true,
-        features: ['10 TH/s Hashrate', 'Daily Claim for 30 Days', '24/7 Node Uptime', 'Instant BEP20 Settlement'],
+        customOptions: [
+          { name: 'Color', values: ['Midnight Black', 'Titanium Silver', 'Ocean Blue'] },
+          { name: 'Strap', values: ['Sport Silicone', 'Classic Leather'] }
+        ],
+        features: ['1.43" HD AMOLED Display', 'IP68 Waterproof Rating', 'Heart Rate & Sleep Tracking', '7-Day Battery Life'],
         createdAt: new Date(now - 86400000 * 5).toISOString()
       },
       {
         id: 'prod-2',
-        title: 'Crypto Trading Mastercourse & VIP Signals',
-        description: '30-day active VIP signal package with daily USDT loyalty earnings and risk-management strategies.',
-        price: 15,
-        dailyRewardAmount: 0.75,
-        durationDays: 30,
-        image: 'https://images.unsplash.com/photo-1642543492481-44e81e3914a7?auto=format&fit=crop&w=800&q=80',
-        category: 'Education',
-        stock: 190,
+        title: 'ANC Wireless Earbuds Pro',
+        description: 'Active noise-cancelling stereo earbuds with 36-hour charging case, deep bass drivers, and low-latency mode.',
+        price: 18,
+        originalPrice: 26,
+        image: '/src/assets/images/ecommerce_earbuds_anc_1796305014448.jpg',
+        category: 'Audio',
+        stock: 140,
         isAvailable: true,
-        features: ['Telegram VIP Group Access', '30-Day Daily Earning', 'Risk Management Formulas', 'Live Masterclasses'],
+        customOptions: [
+          { name: 'Color', values: ['Matte Black', 'Pearl White'] },
+          { name: 'Edition', values: ['Standard Case', 'Wireless Charge Case'] }
+        ],
+        features: ['Active Noise Cancellation', '36H Total Playback', 'Bluetooth 5.3 Low Latency', 'Type-C Fast Charging'],
         createdAt: new Date(now - 86400000 * 4).toISOString()
       },
       {
         id: 'prod-3',
-        title: 'Titan Cold Hardware Key Card',
-        description: 'Ultra-secure biometric NFC hardware card with 30-day daily security staking rewards.',
-        price: 49,
-        dailyRewardAmount: 2.5,
-        durationDays: 30,
-        image: 'https://images.unsplash.com/photo-1622979135225-d2ba269bc1df?auto=format&fit=crop&w=800&q=80',
-        category: 'Security',
-        stock: 42,
+        title: 'Waterproof Urban Laptop Backpack',
+        description: 'Minimalist water-repellent commuter backpack with padded laptop compartment, anti-theft pocket, and ergonomic straps.',
+        price: 24,
+        originalPrice: 34,
+        image: '/src/assets/images/ecommerce_urban_backpack_1796305015127.jpg',
+        category: 'Fashion & Bags',
+        stock: 64,
         isAvailable: true,
-        features: ['EAL6+ Secure Element', 'Daily Earning for 30 Days', 'Waterproof Titanium Alloy', 'Air-Gapped Signing'],
+        customOptions: [
+          { name: 'Color', values: ['Charcoal Grey', 'Navy Blue', 'Olive'] },
+          { name: 'Size', values: ['15.6 Inch', '17 Inch'] }
+        ],
+        features: ['Waterproof Oxford Fabric', 'Padded Laptop Sleeve', 'Breathable Mesh Back', 'Anti-Theft Back Pocket'],
         createdAt: new Date(now - 86400000 * 3).toISOString()
       },
       {
         id: 'prod-4',
-        title: 'DeFi Automated Arbitrage Bot Access',
-        description: 'Algorithmic smart-contract scanner for BNB Chain with 30-day daily claimable profit share.',
-        price: 35,
-        dailyRewardAmount: 1.75,
-        durationDays: 30,
-        image: 'https://images.unsplash.com/photo-1639762681485-074b7f938ba0?auto=format&fit=crop&w=800&q=80',
-        category: 'Software',
-        stock: 110,
+        title: 'AirFlex Breathable Running Sneakers',
+        description: 'Lightweight breathable knit mesh running shoes with responsive EVA cushioned sole for all-day comfort and grip.',
+        price: 32,
+        originalPrice: 45,
+        image: '/src/assets/images/ecommerce_running_sneakers_1796305015830.jpg',
+        category: 'Footwear',
+        stock: 52,
         isAvailable: true,
-        features: ['Sub-Second Arbitrage Detection', '30-Day Active Yield', 'Custom Gas Multiplier', 'Real-time Telegram Alerts'],
+        customOptions: [
+          { name: 'Size', values: ['40', '41', '42', '43'] },
+          { name: 'Color', values: ['Cloud White', 'Slate Black'] }
+        ],
+        features: ['Breathable Air-Mesh Upper', 'Shock-Absorbing EVA Sole', 'Non-Slip Rubber Outsole', 'Ultra-Lightweight Build'],
         createdAt: new Date(now - 86400000 * 2).toISOString()
       },
       {
         id: 'prod-5',
-        title: 'VIP Ambassador Tier',
-        description: 'High-yield ambassador package with 30 days of premium daily USDT rewards and zero fees.',
-        price: 75,
-        dailyRewardAmount: 3.75,
-        durationDays: 30,
-        image: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?auto=format&fit=crop&w=800&q=80',
-        category: 'VIP Club',
-        stock: 18,
+        title: 'Compact Wireless Mechanical Keyboard',
+        description: 'Tri-mode wireless 65% hot-swappable mechanical keyboard with dual-tone PBT keycaps and tactile typing feel.',
+        price: 42,
+        originalPrice: 55,
+        image: '/src/assets/images/ecommerce_mechanical_keyboard_1796305015528.jpg',
+        category: 'Accessories',
+        stock: 38,
         isAvailable: true,
-        features: ['20% Referral Commission', '30-Day Daily Rewards', 'Zero Platform Withdrawal Fees', 'Exclusive Partner Airdrops'],
+        customOptions: [
+          { name: 'Color', values: ['Slate & Chalk', 'Midnight Black'] },
+          { name: 'Switch', values: ['Linear Red', 'Tactile Brown'] }
+        ],
+        features: ['2.4GHz / Bluetooth / USB-C', 'Hot-Swappable Switches', 'Two-Tone PBT Keycaps', '3000mAh Battery'],
         createdAt: new Date(now - 86400000).toISOString()
       }
     ],
@@ -616,8 +819,12 @@ function createSeedData(): NativeDatabaseSchema {
       usdtBep20Address: '0x71C8A3297a760bF1c0678F45a1fA723c3B08bF49',
       minDeposit: 10,
       depositNetworks: DEFAULT_DEPOSIT_NETWORKS,
-      minWithdrawal: 2,
-      withdrawalFeePercent: 1.0,
+      withdrawalsEnabled: true,
+      bdtExchangeRate: 120,
+      minWithdrawalBdt: 100,
+      minWithdrawal: 100,
+      withdrawalFeePercent: 2.0,
+      withdrawalMethods: DEFAULT_WITHDRAWAL_METHODS,
       referralCommissionPercent: 10,
       firstTaskBonusPercent: 20,
       dailyClaimEnabled: true,
@@ -633,6 +840,7 @@ function createSeedData(): NativeDatabaseSchema {
       forceUpdate: false,
       announcement: 'Welcome to CryptoEarnGo! USDT multi-network deposits & withdrawals operate 24/7 with instant synchronization.',
       maintenanceMode: false,
+      productDeliveryCharge: 2,
       companyInfo: {
         companyName: 'CryptoEarnGo Global Technologies Ltd.',
         registrationNumber: 'CEG-REG-2024-88412',
@@ -646,6 +854,7 @@ function createSeedData(): NativeDatabaseSchema {
         licenses: []
       }
     },
+    productComments: [],
     auditLogs: [
       {
         id: 'log-1',
@@ -677,12 +886,44 @@ class NativeBackendEngine {
         if (raw) {
           const parsed = JSON.parse(raw);
           const seed = createSeedData();
+          const parsedUsers: User[] = Array.isArray(parsed.users) ? parsed.users : seed.users;
+          const existingEmails = new Set(parsedUsers.map((u) => String(u.email || '').toLowerCase()));
+          const mergedUsers = [
+            ...parsedUsers,
+            ...seed.users.filter((u) => !existingEmails.has(String(u.email || '').toLowerCase()))
+          ];
           return {
             ...seed,
             ...parsed,
-            userPasswords: parsed.userPasswords || seed.userPasswords,
+            users: mergedUsers,
+            userPasswords: {
+              ...seed.userPasswords,
+              ...(parsed.userPasswords || {})
+            },
             adminTokens: Array.isArray(parsed.adminTokens) ? parsed.adminTokens : [],
             adminTokenOwners: parsed.adminTokenOwners || {},
+            products: (Array.isArray(parsed.products) ? parsed.products : seed.products).map((p: any) => {
+              const legacyTitles = new Set([
+                'Antminer Cloud Hashrate 10TH/s',
+                'Crypto Trading Mastercourse & VIP Signals',
+                'Titan Cold Hardware Key Card',
+                'DeFi Automated Arbitrage Bot Access',
+                'VIP Ambassador Tier',
+                'VIP Ambassador Lifetime Tier'
+              ]);
+              if (legacyTitles.has(String(p?.title || '').trim())) {
+                const replacement = seed.products.find((sp) => sp.id === p.id);
+                if (replacement) {
+                  return {
+                    ...replacement,
+                    stock: typeof p.stock === 'number' && p.stock > 0 ? p.stock : replacement.stock,
+                    ...(typeof p.deliveryCharge === 'number' ? { deliveryCharge: p.deliveryCharge } : {})
+                  };
+                }
+              }
+              return p;
+            }),
+            productComments: Array.isArray(parsed.productComments) ? parsed.productComments : [],
             notificationLogs: Array.isArray(parsed.notificationLogs) ? parsed.notificationLogs : [],
             referralEvents: Array.isArray(parsed.referralEvents) ? parsed.referralEvents : [],
             referralTrackingTotals:
@@ -691,12 +932,70 @@ class NativeBackendEngine {
                 : {},
             auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : seed.auditLogs,
             settings: (() => {
+              const hasBdMethods =
+                Array.isArray(parsed.settings?.withdrawalMethods) &&
+                parsed.settings.withdrawalMethods.some((m: any) =>
+                  ['BKASH', 'NAGAD', 'ROCKET', 'UPAY'].includes(String(m?.id || '').toUpperCase())
+                );
+              const minBdt =
+                hasBdMethods && Number.isFinite(Number(parsed.settings?.minWithdrawalBdt)) && Number(parsed.settings.minWithdrawalBdt) >= 1
+                  ? Number(parsed.settings.minWithdrawalBdt)
+                  : 100;
+              const feePct =
+                hasBdMethods && Number.isFinite(Number(parsed.settings?.withdrawalFeePercent))
+                  ? Number(parsed.settings.withdrawalFeePercent)
+                  : 2.0;
               const mergedSettings = {
                 ...seed.settings,
                 ...(parsed.settings || {}),
-                depositNetworks: Array.isArray(parsed.settings?.depositNetworks)
-                  ? parsed.settings.depositNetworks
-                  : seed.settings.depositNetworks,
+                withdrawalsEnabled:
+                  parsed.settings?.withdrawalsEnabled !== undefined ? Boolean(parsed.settings.withdrawalsEnabled) : true,
+                bdtExchangeRate:
+                  Number.isFinite(Number(parsed.settings?.bdtExchangeRate)) && Number(parsed.settings.bdtExchangeRate) > 0
+                    ? Number(parsed.settings.bdtExchangeRate)
+                    : 120,
+                minWithdrawalBdt: minBdt,
+                minWithdrawal: minBdt,
+                withdrawalFeePercent: feePct,
+                depositNetworks: (() => {
+                  const baseNets = Array.isArray(parsed.settings?.depositNetworks)
+                    ? [...parsed.settings.depositNetworks]
+                    : [...seed.settings.depositNetworks!];
+                  if (
+                    !parsed.settings?.binancePayInitialized &&
+                    !baseNets.some(
+                      (net: any) =>
+                        String(net?.id || '').toUpperCase().includes('BINANCE') ||
+                        String(net?.logoKey || '').toLowerCase() === 'binance'
+                    )
+                  ) {
+                    const binanceDefault = DEFAULT_DEPOSIT_NETWORKS.find((n) => n.id === 'BINANCE_PAY');
+                    if (binanceDefault) baseNets.push({ ...binanceDefault });
+                  }
+                  if (!parsed.settings?.bdBankingDepositInitialized) {
+                    for (const bdId of ['BD_BKASH', 'BD_NAGAD', 'BD_ROCKET', 'BD_UPAY']) {
+                      const keyWord = bdId.replace('BD_', '').toLowerCase();
+                      const exists = baseNets.some(
+                        (net: any) =>
+                          String(net?.id || '').toUpperCase() === bdId ||
+                          String(net?.logoKey || '').toLowerCase() === keyWord ||
+                          String(net?.id || '').toUpperCase() === keyWord.toUpperCase()
+                      );
+                      if (!exists) {
+                        const def = DEFAULT_DEPOSIT_NETWORKS.find((n) => n.id === bdId);
+                        if (def) baseNets.push({ ...def });
+                      }
+                    }
+                  }
+                  return baseNets;
+                })(),
+                binancePayInitialized: true,
+                bdBankingDepositInitialized: true,
+                withdrawalMethods: normalizeBdWithdrawalMethods(
+                  hasBdMethods ? parsed.settings?.withdrawalMethods : undefined,
+                  minBdt,
+                  feePct
+                ),
                 companyInfo: parsed.settings?.companyInfo
                   ? {
                       ...seed.settings.companyInfo!,
@@ -711,6 +1010,11 @@ class NativeBackendEngine {
                 mergedSettings.apkDownloadUrl,
                 mergedSettings.appVersion
               );
+              mergedSettings.productDeliveryCharge =
+                Number.isFinite(Number(parsed.settings?.productDeliveryCharge)) &&
+                Number(parsed.settings.productDeliveryCharge) >= 0
+                  ? Number(Number(parsed.settings.productDeliveryCharge).toFixed(2))
+                  : 2;
               return mergedSettings;
             })()
           };
@@ -1364,17 +1668,23 @@ class NativeBackendEngine {
       // AUTH: REGISTER
       if (method === 'POST' && pathname === '/api/auth/register') {
         const { name, email, password, referralCode } = body || {};
-        if (!name || !email) {
-          return json({ error: 'Name and email are required' }, 400);
+        const cleanName = String(name || '').trim();
+        const cleanEmail = String(email || '').trim().toLowerCase();
+        const rawPassword = typeof password === 'string' ? password : '';
+        if (!cleanName || !cleanEmail || !cleanEmail.includes('@')) {
+          return json({ error: 'Valid name and email are required' }, 400);
         }
-        const existing = this.getUserByEmail(email);
+        if (rawPassword.length < 6) {
+          return json({ error: 'Password must be at least 6 characters long' }, 400);
+        }
+        const existing = this.getUserByEmail(cleanEmail);
         if (existing) {
           return json({ error: 'An account with this email already exists' }, 400);
         }
         const user = this.createUser({
-          name: String(name),
-          email: String(email),
-          password: typeof password === 'string' ? password : undefined,
+          name: cleanName,
+          email: cleanEmail,
+          password: rawPassword,
           referredByCode: referralCode
         });
         return json({ success: true, user });
@@ -1383,13 +1693,24 @@ class NativeBackendEngine {
       // AUTH: LOGIN
       if (method === 'POST' && pathname === '/api/auth/login') {
         const { email, password } = body || {};
-        if (!email) {
-          return json({ error: 'Email is required' }, 400);
+        const emailLower = String(email || '').trim().toLowerCase();
+        const rawPassword = typeof password === 'string' ? password : '';
+        if (!emailLower || !rawPassword) {
+          return json({ error: 'Email and password are required' }, 400);
         }
-        const emailLower = String(email).trim().toLowerCase();
         const user = this.getUserByEmail(emailLower);
         if (!user) {
-          return json({ error: 'User not found. Please register or use Google Sign-In.' }, 404);
+          return json({ error: 'User not found. Please register.' }, 404);
+        }
+        const storedPw = this.data.userPasswords[emailLower];
+        if (!storedPw && user.googleId) {
+          return json(
+            { error: 'This account uses Google Sign-In. Please tap "Google Sign-In" below to log in.' },
+            403
+          );
+        }
+        if (storedPw && rawPassword !== storedPw) {
+          return json({ error: 'Invalid email or password.' }, 401);
         }
         if (user.status === 'banned') {
           return json(
@@ -1400,10 +1721,6 @@ class NativeBackendEngine {
             },
             403
           );
-        }
-        const storedPw = this.data.userPasswords[emailLower];
-        if (storedPw && typeof password === 'string' && password.length > 0 && password !== storedPw) {
-          return json({ error: 'Incorrect password. Please check and try again.' }, 401);
         }
         user.lastLoginAt = new Date().toISOString();
         this.save();
@@ -1430,6 +1747,12 @@ class NativeBackendEngine {
             referredByCode: cleanReferralCode
           });
         } else {
+          if ((this.data.userPasswords[cleanEmail] || user.isVerified || user.role === 'admin') && !user.googleId) {
+            return json(
+              { error: 'This account is protected by password sign-in. Please sign in with Email & Password.' },
+              403
+            );
+          }
           user.lastLoginAt = new Date().toISOString();
           if (googleId) user.googleId = googleId;
           if (avatar && !user.avatar) user.avatar = avatar;
@@ -1779,27 +2102,142 @@ class NativeBackendEngine {
         }
       }
 
-      // PRODUCTS
+      // PRODUCTS & COMMENTS
       if (method === 'GET' && pathname === '/api/products') {
         return json({ products: this.data.products });
       }
 
+      if (method === 'GET' && pathname === '/api/products/comments') {
+        const pid = urlObj.searchParams.get('productId');
+        const list = Array.isArray(this.data.productComments) ? this.data.productComments : [];
+        const filtered = pid ? list.filter((c) => c.productId === pid) : list;
+        return json({
+          comments: filtered.slice().sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        });
+      }
+
+      const productCommentsMatch = pathname.match(/^\/api\/products\/([^/]+)\/comments$/);
+      if (productCommentsMatch) {
+        const productId = decodeURIComponent(productCommentsMatch[1]);
+        if (method === 'GET') {
+          const list = (this.data.productComments || []).filter((c) => c.productId === productId);
+          return json({
+            comments: list.slice().sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+          });
+        }
+        if (method === 'POST') {
+          const user = this.getUserById(String(body?.userId || '').trim());
+          if (!user) return json({ error: 'Please sign in to post a comment.' }, 400);
+          if (user.status !== 'active') return json({ error: `Account is ${user.status}. Comments are disabled.` }, 400);
+          const product = this.data.products.find((p) => p.id === productId);
+          if (!product) return json({ error: 'Product not found' }, 400);
+          const cleanComment = String(body?.comment || '').trim().slice(0, 500);
+          if (cleanComment.length < 2) {
+            return json({ error: 'Please write a comment of at least 2 characters.' }, 400);
+          }
+          const rawRating = Number(body?.rating ?? 5);
+          const safeRating = Number.isFinite(rawRating) ? Math.max(1, Math.min(5, Math.round(rawRating))) : 5;
+          if (!Array.isArray(this.data.productComments)) {
+            this.data.productComments = [];
+          }
+          const newComment: ProductComment = {
+            id: `cmt-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            productId: product.id,
+            userId: user.id,
+            userName: user.name,
+            userAvatar: user.avatar,
+            isVerified: Boolean(user.isVerified),
+            rating: safeRating,
+            comment: cleanComment,
+            createdAt: new Date().toISOString()
+          };
+          this.data.productComments.unshift(newComment);
+          this.save();
+          this.emit('product_comment_added', newComment);
+          return json({ success: true, comment: newComment });
+        }
+      }
+
       if (method === 'POST' && pathname === '/api/products/buy') {
-        const { userId, productId } = body || {};
+        const {
+          userId,
+          productId,
+          paymentMode: rawMode,
+          shippingInfo: rawShipping,
+          quantity: rawQty,
+          selectedOptions: rawOptions
+        } = body || {};
         const user = this.getUserById(userId);
         if (!user) return json({ error: 'User not found' }, 400);
         if (user.status !== 'active') return json({ error: `Account is ${user.status}. Purchases are disabled.` }, 400);
         const product = this.data.products.find((p) => p.id === productId);
         if (!product) return json({ error: 'Product not found' }, 400);
         if (!product.isAvailable || product.stock <= 0) return json({ error: 'Product is out of stock' }, 400);
-        if (user.balance < product.price) {
-          return json({ error: `Insufficient USDT balance. Current: $${user.balance.toFixed(2)}, Required: $${product.price.toFixed(2)}` }, 400);
+
+        const reqQty = Number(rawQty ?? 1);
+        const quantity = Number.isFinite(reqQty) ? Math.max(1, Math.min(20, Math.floor(reqQty))) : 1;
+        if (quantity > product.stock) {
+          return json({ error: `Only ${product.stock} item(s) available in stock.` }, 400);
         }
 
-        user.balance = Number((user.balance - product.price).toFixed(2));
-        product.stock -= 1;
-        const durationDays = product.durationDays > 0 ? Math.floor(product.durationDays) : 30;
-        const dailyRewardAmount = product.dailyRewardAmount || Number((product.price * 0.05).toFixed(2));
+        const sanitizedSelectedOptions: Record<string, string> = {};
+        if (Array.isArray(product.customOptions) && product.customOptions.length > 0) {
+          for (const group of product.customOptions) {
+            const provided = rawOptions?.[group.name];
+            if (provided && group.values.includes(String(provided))) {
+              sanitizedSelectedOptions[group.name] = String(provided);
+            } else if (group.values.length > 0) {
+              sanitizedSelectedOptions[group.name] = group.values[0];
+            }
+          }
+        } else if (rawOptions && typeof rawOptions === 'object') {
+          for (const [k, v] of Object.entries(rawOptions).slice(0, 6)) {
+            const cleanK = String(k || '').trim().slice(0, 40);
+            const cleanV = String(v || '').trim().slice(0, 40);
+            if (cleanK && cleanV) sanitizedSelectedOptions[cleanK] = cleanV;
+          }
+        }
+
+        const fullName = String(rawShipping?.fullName || '').trim().slice(0, 80);
+        const phoneRaw = String(rawShipping?.phone || '').trim().slice(0, 24);
+        const phoneDigits = phoneRaw.replace(/[^0-9]/g, '');
+        const city = String(rawShipping?.city || '').trim().slice(0, 80);
+        const address = String(rawShipping?.address || '').trim().slice(0, 240);
+        const postalCode = rawShipping?.postalCode ? String(rawShipping.postalCode).trim().slice(0, 24) : '';
+        const note = rawShipping?.note ? String(rawShipping.note).trim().slice(0, 240) : '';
+
+        if (fullName.length < 2) return json({ error: 'Full name is required for delivery.' }, 400);
+        if (phoneDigits.length < 6) return json({ error: 'Please enter a valid mobile number (at least 6 digits).' }, 400);
+        if (city.length < 2) return json({ error: 'City / District name is required.' }, 400);
+        if (address.length < 4) return json({ error: 'Full delivery address is required.' }, 400);
+
+        const shippingInfo: OrderShippingInfo = {
+          fullName,
+          phone: phoneRaw,
+          city,
+          address,
+          ...(postalCode ? { postalCode } : {}),
+          ...(note ? { note } : {})
+        };
+        const paymentMode: OrderPaymentMode = rawMode === 'delivery_only' ? 'delivery_only' : 'full';
+        const deliveryCharge =
+          typeof product.deliveryCharge === 'number' && Number.isFinite(product.deliveryCharge) && product.deliveryCharge >= 0
+            ? Number(product.deliveryCharge.toFixed(2))
+            : Number(Math.max(0, Number(this.data.settings.productDeliveryCharge ?? 2)).toFixed(2));
+        const unitPrice = Number(product.price.toFixed(2));
+        const subtotal = Number((unitPrice * quantity).toFixed(2));
+        const paidNow =
+          paymentMode === 'delivery_only'
+            ? deliveryCharge
+            : Number((subtotal + deliveryCharge).toFixed(2));
+        const dueOnDelivery = paymentMode === 'delivery_only' ? subtotal : 0;
+
+        if (user.balance < paidNow) {
+          return json({ error: `Insufficient USDT balance. Current: $${user.balance.toFixed(2)}, Required: $${paidNow.toFixed(2)}` }, 400);
+        }
+
+        user.balance = Number((user.balance - paidNow).toFixed(2));
+        product.stock -= quantity;
         const nowMs = Date.now();
         const order: Order = {
           id: `ord-${nowMs}`,
@@ -1807,23 +2245,36 @@ class NativeBackendEngine {
           userEmail: user.email,
           productId: product.id,
           productTitle: product.title,
-          productPrice: product.price,
-          dailyRewardAmount,
-          durationDays,
-          daysClaimed: 0,
-          totalEarnedFromOrder: 0,
-          expiresAt: new Date(nowMs + durationDays * 86400000).toISOString(),
+          productPrice: subtotal,
+          unitPrice,
+          quantity,
+          ...(Object.keys(sanitizedSelectedOptions).length > 0 ? { selectedOptions: sanitizedSelectedOptions } : {}),
           status: 'completed',
+          paymentMode,
+          deliveryCharge,
+          paidAmount: paidNow,
+          dueOnDelivery,
+          shippingInfo,
           createdAt: new Date(nowMs).toISOString()
         };
         this.data.orders.unshift(order);
+        const optSummary =
+          Object.keys(sanitizedSelectedOptions).length > 0
+            ? ` [${Object.entries(sanitizedSelectedOptions)
+                .map(([k, v]) => `${k}: ${v}`)
+                .join(', ')}]`
+            : '';
+        const paymentLabel =
+          paymentMode === 'delivery_only'
+            ? `Delivery Charge Paid ($${paidNow.toFixed(2)}) · COD: $${dueOnDelivery.toFixed(2)}`
+            : `Full Payment ($${subtotal.toFixed(2)} + Delivery $${deliveryCharge.toFixed(2)})`;
         this.data.transactions.unshift({
           id: `tx-${nowMs}`,
           userId: user.id,
           type: 'purchase',
-          amount: -product.price,
+          amount: -paidNow,
           balanceAfter: user.balance,
-          description: `Purchased "${product.title}"`,
+          description: `Ordered "${product.title}" ×${quantity}${optSummary} — ${paymentLabel}`,
           status: 'completed',
           referenceId: order.id,
           createdAt: new Date(nowMs).toISOString()
@@ -1952,40 +2403,86 @@ class NativeBackendEngine {
         return json({ deposits: this.data.deposits.filter((d) => d.userId === decodeURIComponent(depUserMatch[1])) });
       }
 
-      // WITHDRAWALS
+      // WITHDRAWALS (BDT Mobile Banking: bKash, Nagad, Rocket, Upay)
       if (method === 'POST' && pathname === '/api/withdrawals/submit') {
-        const { userId, amount, toAddress } = body || {};
+        const { userId, amount, toAddress, methodId } = body || {};
         const user = this.getUserById(userId);
         if (!user) return json({ error: 'User not found' }, 400);
         if (user.status !== 'active') return json({ error: `Account is ${user.status}. Withdrawals not permitted.` }, 400);
-        const numAmount = Number(amount);
-        const min = this.data.settings.minWithdrawal || 2;
-        if (!Number.isFinite(numAmount) || numAmount < min) {
-          return json({ error: `Minimum withdrawal is $${min} USDT BEP-20.` }, 400);
+        if (this.data.settings.withdrawalsEnabled === false) {
+          return json({ error: 'Withdrawals are currently turned off by Admin. Please try again later.' }, 400);
         }
-        if (user.balance < numAmount) {
-          return json({ error: `Insufficient balance. Current: $${user.balance.toFixed(2)}` }, 400);
+        const methods = this.data.settings.withdrawalMethods || DEFAULT_WITHDRAWAL_METHODS;
+        const requestedKey = String(methodId || '').trim().toUpperCase();
+        const selectedMethod = methods.find(
+          (m) => m.id.toUpperCase() === requestedKey || m.name.toUpperCase() === requestedKey
+        );
+        if (!selectedMethod) {
+          return json({ error: 'Please select a valid Bangladeshi withdrawal method: bKash, Nagad, Rocket, or Upay.' }, 400);
         }
-        const cleanAddress = String(toAddress || '').trim();
-        if (!/^0x[a-fA-F0-9]{40}$/.test(cleanAddress)) {
-          return json({ error: 'Invalid USDT BEP-20 address format (must start with 0x and be 42 chars).' }, 400);
+        if (!selectedMethod.enabled) {
+          return json({ error: `${selectedMethod.name} withdrawals are currently turned off by Admin.` }, 400);
         }
-        const feePct = this.data.settings.withdrawalFeePercent || 1.0;
-        const fee = Number(((numAmount * feePct) / 100).toFixed(2));
-        const finalAmount = Number((numAmount - fee).toFixed(2));
-        user.balance = Number((user.balance - numAmount).toFixed(2));
+        const numericBdt = Number(amount);
+        const minBdt = Number(selectedMethod.minWithdrawal ?? this.data.settings.minWithdrawalBdt ?? 100);
+        if (!Number.isFinite(numericBdt) || numericBdt < minBdt) {
+          return json({ error: `Minimum withdrawal for ${selectedMethod.name} is ৳${minBdt} BDT.` }, 400);
+        }
+        const cleanNumber = String(toAddress || '').replace(/[\s-]/g, '').trim();
+        const isValidBdNumber =
+          selectedMethod.id === 'ROCKET'
+            ? /^01[3-9]\d{8,9}$/.test(cleanNumber)
+            : /^01[3-9]\d{8}$/.test(cleanNumber);
+        if (!isValidBdNumber) {
+          return json(
+            {
+              error:
+                selectedMethod.id === 'ROCKET'
+                  ? 'Please enter a valid 11 or 12-digit Bangladeshi Rocket number (e.g. 017XXXXXXXX).'
+                  : `Please enter a valid 11-digit Bangladeshi ${selectedMethod.name} number (e.g. 017XXXXXXXX).`
+            },
+            400
+          );
+        }
+        const bdtRate = Math.max(1, Number(this.data.settings.bdtExchangeRate || 120));
+        const usdtAmount = Number((numericBdt / bdtRate).toFixed(2));
+        if (usdtAmount <= 0) {
+          return json({ error: 'Withdrawal amount is too small.' }, 400);
+        }
+        if (user.balance < usdtAmount) {
+          return json(
+            {
+              error: `Insufficient balance. Needed: $${usdtAmount.toFixed(2)} USDT (৳${numericBdt.toFixed(2)} BDT). Current: $${user.balance.toFixed(2)} USDT.`
+            },
+            400
+          );
+        }
+        const feePct = Number(selectedMethod.feePercent ?? this.data.settings.withdrawalFeePercent ?? 2.0);
+        const roundedBdt = Number(numericBdt.toFixed(2));
+        const feeBdt = Number(((roundedBdt * feePct) / 100).toFixed(2));
+        const finalAmountBdt = Math.max(0, Number((roundedBdt - feeBdt).toFixed(2)));
+        const feeUsdt = Number(((usdtAmount * feePct) / 100).toFixed(2));
+        const finalUsdt = Math.max(0, Number((usdtAmount - feeUsdt).toFixed(2)));
+        user.balance = Math.max(0, Number((user.balance - usdtAmount).toFixed(2)));
         const withdrawal: WithdrawalRequest = {
           id: `wth-${Date.now()}`,
           userId: user.id,
           userName: user.name,
           userEmail: user.email,
-          amount: numAmount,
-          network: 'USDT BEP-20',
-          toAddress: cleanAddress,
-          fee,
-          finalAmount,
+          amount: usdtAmount,
+          network: selectedMethod.name,
+          methodId: selectedMethod.id,
+          toAddress: cleanNumber,
+          fee: feeUsdt,
+          finalAmount: finalUsdt,
+          currency: 'BDT',
+          amountBdt: roundedBdt,
+          feeBdt,
+          finalAmountBdt,
+          feePercent: feePct,
+          bdtRate,
           status: 'pending',
-          notes: 'Withdrawal requested. Awaiting Admin clearance.',
+          notes: `${selectedMethod.name} payout: ৳${finalAmountBdt.toFixed(2)} BDT net (Charge ${feePct}%: ৳${feeBdt.toFixed(2)} BDT). Awaiting Admin release.`,
           createdAt: new Date().toISOString()
         };
         this.data.withdrawals.unshift(withdrawal);
@@ -1993,15 +2490,18 @@ class NativeBackendEngine {
           id: `tx-wth-${Date.now()}`,
           userId: user.id,
           type: 'withdrawal',
-          amount: -numAmount,
+          amount: -usdtAmount,
           balanceAfter: user.balance,
-          description: `Withdrawal request to ${cleanAddress.slice(0, 6)}...${cleanAddress.slice(-4)}`,
+          description: `${selectedMethod.name} withdrawal to ${cleanNumber} (৳${roundedBdt.toFixed(0)} BDT · Net ৳${finalAmountBdt.toFixed(2)} BDT)`,
           status: 'pending',
           referenceId: withdrawal.id,
           createdAt: new Date().toISOString()
         });
         this.save();
-        this.logAudit('WITHDRAWAL_REQUESTED', `User ${user.name} (${user.id}) requested $${numAmount} USDT`);
+        this.logAudit(
+          'WITHDRAWAL_REQUESTED',
+          `User ${user.name} (${user.id}) requested ৳${roundedBdt.toFixed(2)} BDT ($${usdtAmount.toFixed(2)} USDT) via ${selectedMethod.name}`
+        );
         this.emit('withdrawal_submitted', { withdrawal, user });
         return json({ success: true, withdrawal });
       }
@@ -2218,6 +2718,42 @@ class NativeBackendEngine {
           return json({ success: true, user });
         }
 
+        if (method === 'POST' && pathname === '/api/admin/users/create-verified') {
+          const { name, email, password, country, customUserId, isVerified } = body || {};
+          const cleanName = String(name || '').trim().slice(0, 60);
+          const cleanEmail = String(email || '').trim().toLowerCase();
+          const rawPassword = typeof password === 'string' ? password : '';
+          if (!cleanName || !cleanEmail || !cleanEmail.includes('@')) {
+            return json({ error: 'Valid name and email are required.' }, 400);
+          }
+          if (rawPassword.length < 6) {
+            return json({ error: 'Password must be at least 6 characters long.' }, 400);
+          }
+          if (this.getUserByEmail(cleanEmail)) {
+            return json({ error: 'An account with this email already exists.' }, 400);
+          }
+          const user = this.createUser({
+            name: cleanName,
+            email: cleanEmail,
+            password: rawPassword
+          });
+          if (customUserId && String(customUserId).trim()) {
+            const normId = String(customUserId).trim().toUpperCase();
+            if (/^[A-Z0-9][A-Z0-9-]{2,23}$/.test(normId) && !this.data.users.some((u) => u.id.toUpperCase() === normId && u.id !== user.id)) {
+              const oldId = user.id;
+              user.id = normId;
+              this.data.transactions.forEach((t) => { if (t.userId === oldId) t.userId = normId; });
+            }
+          }
+          if (country && String(country).trim()) {
+            user.country = String(country).trim().toUpperCase().slice(0, 2);
+          }
+          user.isVerified = isVerified !== false;
+          this.save();
+          this.emit('user_registered', user);
+          return json({ success: true, user });
+        }
+
         const userVerifyMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/verify$/);
         if (method === 'POST' && userVerifyMatch) {
           const user = this.getUserById(decodeURIComponent(userVerifyMatch[1]));
@@ -2280,11 +2816,42 @@ class NativeBackendEngine {
         }
 
         if (method === 'POST' && pathname === '/api/admin/products') {
+          const price = Math.max(0.1, Number(Number(body.price || 0).toFixed(2)));
+          const rawOriginal = body?.originalPrice;
+          const parsedOriginal =
+            rawOriginal !== undefined && rawOriginal !== null && String(rawOriginal).trim() !== '' && Number.isFinite(Number(rawOriginal))
+              ? Number(Number(rawOriginal).toFixed(2))
+              : undefined;
+          const hasOriginalPrice = parsedOriginal !== undefined && parsedOriginal > price;
+          const rawDelivery = body?.deliveryCharge;
+          const hasCustomDelivery =
+            rawDelivery !== undefined &&
+            rawDelivery !== null &&
+            String(rawDelivery).trim() !== '' &&
+            Number.isFinite(Number(rawDelivery)) &&
+            Number(rawDelivery) >= 0;
+          const cleanOptions = Array.isArray(body?.customOptions)
+            ? body.customOptions
+                .map((g: any) => ({
+                  name: String(g?.name || '').trim().slice(0, 40),
+                  values: Array.isArray(g?.values)
+                    ? Array.from(new Set(g.values.map((v: any) => String(v || '').trim().slice(0, 40)).filter(Boolean))).slice(0, 12)
+                    : []
+                }))
+                .filter((g: any) => g.name && g.values.length > 0)
+                .slice(0, 6)
+            : [];
           const prod: Product = {
             ...body,
-            price: Number(body.price) || 0,
-            dailyRewardAmount: Number(body.dailyRewardAmount) || 0,
-            durationDays: Number(body.durationDays) || 30,
+            title: String(body.title || 'Untitled Product').trim().slice(0, 140),
+            description: String(body.description || '').trim().slice(0, 1200),
+            category: String(body.category || 'General').trim().slice(0, 60),
+            price,
+            ...(hasOriginalPrice ? { originalPrice: parsedOriginal } : {}),
+            ...(hasCustomDelivery ? { deliveryCharge: Number(Math.min(10000, Number(rawDelivery)).toFixed(2)) } : {}),
+            ...(cleanOptions.length > 0 ? { customOptions: cleanOptions } : {}),
+            stock: Math.max(0, Math.floor(Number(body.stock) || 0)),
+            isAvailable: body.isAvailable !== undefined ? Boolean(body.isAvailable) : true,
             id: `prod-${Date.now()}`,
             createdAt: new Date().toISOString()
           };
@@ -2300,7 +2867,54 @@ class NativeBackendEngine {
           if (method === 'PUT') {
             const p = this.data.products.find((item) => item.id === id);
             if (!p) return json({ error: 'Product not found' }, 400);
-            Object.assign(p, body || {});
+            const patch: any = { ...(body || {}) };
+            const nextPrice =
+              patch.price !== undefined ? Math.max(0.1, Number(Number(patch.price).toFixed(2)) || p.price) : p.price;
+            patch.price = nextPrice;
+            if (patch.originalPrice === null || patch.originalPrice === '') {
+              delete patch.originalPrice;
+              delete p.originalPrice;
+            } else if (patch.originalPrice !== undefined) {
+              const op = Number(patch.originalPrice);
+              if (Number.isFinite(op) && op > nextPrice) {
+                patch.originalPrice = Number(op.toFixed(2));
+              } else {
+                delete patch.originalPrice;
+                delete p.originalPrice;
+              }
+            }
+            if (patch.customOptions !== undefined) {
+              const cleanOptions = Array.isArray(patch.customOptions)
+                ? patch.customOptions
+                    .map((g: any) => ({
+                      name: String(g?.name || '').trim().slice(0, 40),
+                      values: Array.isArray(g?.values)
+                        ? Array.from(new Set(g.values.map((v: any) => String(v || '').trim().slice(0, 40)).filter(Boolean))).slice(0, 12)
+                        : []
+                    }))
+                    .filter((g: any) => g.name && g.values.length > 0)
+                    .slice(0, 6)
+                : [];
+              if (cleanOptions.length > 0) {
+                patch.customOptions = cleanOptions;
+              } else {
+                delete patch.customOptions;
+                delete p.customOptions;
+              }
+            }
+            if (patch.deliveryCharge === null || patch.deliveryCharge === '') {
+              delete patch.deliveryCharge;
+              delete p.deliveryCharge;
+            } else if (patch.deliveryCharge !== undefined) {
+              const dc = Number(patch.deliveryCharge);
+              if (Number.isFinite(dc) && dc >= 0) {
+                patch.deliveryCharge = Number(Math.min(10000, dc).toFixed(2));
+              } else {
+                delete patch.deliveryCharge;
+                delete p.deliveryCharge;
+              }
+            }
+            Object.assign(p, patch);
             this.save();
             this.emit('product_updated', { action: 'update', product: p });
             return json({ success: true, product: p });
@@ -2312,6 +2926,19 @@ class NativeBackendEngine {
             this.emit('product_updated', { action: 'delete', productId: id });
             return json({ success: idx >= 0 });
           }
+        }
+
+        const adminCmtMatch = pathname.match(/^\/api\/admin\/product-comments\/([^/]+)$/);
+        if (method === 'DELETE' && adminCmtMatch) {
+          const cid = decodeURIComponent(adminCmtMatch[1]);
+          const list = Array.isArray(this.data.productComments) ? this.data.productComments : [];
+          const idx = list.findIndex((c) => c.id === cid);
+          if (idx >= 0) {
+            const removed = list.splice(idx, 1)[0];
+            this.save();
+            this.emit('product_comment_deleted', { commentId: removed.id, productId: removed.productId });
+          }
+          return json({ success: idx >= 0 });
         }
 
         if (method === 'GET' && pathname === '/api/admin/orders') {
@@ -2378,8 +3005,21 @@ class NativeBackendEngine {
           if (!user) return json({ error: 'User not found' }, 400);
           wth.status = 'approved';
           wth.processedAt = new Date().toISOString();
-          wth.txHash = body?.txHash || `0x${randomHexToken(32)}`;
-          wth.notes = body?.notes || 'Processed and transferred on BEP-20.';
+          const isBep20 =
+            wth.methodId === 'BEP20' || String(wth.network || '').toUpperCase().includes('BEP-20');
+          const prefixMap: Record<string, string> = {
+            BKASH: 'BKS',
+            NAGAD: 'NGD',
+            ROCKET: 'RKT',
+            UPAY: 'UPY'
+          };
+          const trxPrefix = prefixMap[String(wth.methodId || '').toUpperCase()] || 'PAY';
+          wth.txHash = body?.txHash || (isBep20 ? `0x${randomHexToken(32)}` : `${trxPrefix}-${Date.now().toString(36).toUpperCase()}`);
+          wth.notes =
+            body?.notes ||
+            (isBep20
+              ? 'Processed and transferred on BEP-20.'
+              : `Sent ৳${Number(wth.finalAmountBdt ?? 0).toFixed(2)} BDT via ${wth.network} to ${wth.toAddress}.`);
           user.totalWithdrawn = Number((user.totalWithdrawn + wth.amount).toFixed(2));
           let tx = this.data.transactions.find((t) => t.referenceId === wth.id);
           if (tx) {
@@ -2441,6 +3081,32 @@ class NativeBackendEngine {
           if (method === 'GET') return json({ settings: this.data.settings });
           if (method === 'POST') {
             const merged = { ...this.data.settings, ...(body || {}) };
+            if (body?.withdrawalsEnabled !== undefined) {
+              merged.withdrawalsEnabled = Boolean(body.withdrawalsEnabled);
+            }
+            if (body?.bdtExchangeRate !== undefined && Number.isFinite(Number(body.bdtExchangeRate))) {
+              merged.bdtExchangeRate = Math.max(1, Math.min(10000, Number(body.bdtExchangeRate)));
+            }
+            if (body?.minWithdrawalBdt !== undefined && Number.isFinite(Number(body.minWithdrawalBdt))) {
+              merged.minWithdrawalBdt = Math.max(1, Number(body.minWithdrawalBdt));
+              merged.minWithdrawal = merged.minWithdrawalBdt;
+            } else if (body?.minWithdrawal !== undefined && Number.isFinite(Number(body.minWithdrawal))) {
+              merged.minWithdrawal = Math.max(1, Number(body.minWithdrawal));
+              merged.minWithdrawalBdt = merged.minWithdrawal;
+            }
+            if (body?.withdrawalFeePercent !== undefined && Number.isFinite(Number(body.withdrawalFeePercent))) {
+              merged.withdrawalFeePercent = Math.max(0, Math.min(50, Number(body.withdrawalFeePercent)));
+            }
+            if (body?.productDeliveryCharge !== undefined && Number.isFinite(Number(body.productDeliveryCharge))) {
+              merged.productDeliveryCharge = Number(Math.max(0, Math.min(10000, Number(body.productDeliveryCharge))).toFixed(2));
+            }
+            if (Array.isArray(body?.withdrawalMethods)) {
+              merged.withdrawalMethods = normalizeBdWithdrawalMethods(
+                body.withdrawalMethods,
+                merged.minWithdrawalBdt ?? 100,
+                merged.withdrawalFeePercent ?? 2.0
+              );
+            }
             if (body?.companyInfo) {
               const rawLicenses = Array.isArray(body.companyInfo.licenses) ? body.companyInfo.licenses : [];
               const cleanLicenses: CompanyLicenseDocument[] = rawLicenses
@@ -2505,6 +3171,34 @@ class NativeBackendEngine {
             this.emit('settings_updated', this.data.settings);
             return json({ success: true, settings: this.data.settings });
           }
+        }
+
+        const wthMethodMatch = pathname.match(/^\/api\/admin\/withdrawal-methods\/([^/]+)$/);
+        if (method === 'PUT' && wthMethodMatch) {
+          const targetId = decodeURIComponent(wthMethodMatch[1]).toUpperCase();
+          const current = [...normalizeBdWithdrawalMethods(this.data.settings.withdrawalMethods, this.data.settings.minWithdrawalBdt ?? 100, this.data.settings.withdrawalFeePercent ?? 2.0)];
+          const idx = current.findIndex((m) => m.id.toUpperCase() === targetId);
+          if (idx === -1) return json({ error: `Withdrawal method not found: ${targetId}` }, 400);
+          const nextMin = Number(body?.minWithdrawal ?? current[idx].minWithdrawal);
+          const nextFee = Number(body?.feePercent ?? current[idx].feePercent);
+          if (!Number.isFinite(nextMin) || nextMin < 1 || nextMin > 10000000) {
+            return json({ error: `Minimum withdrawal must be between ৳1 and ৳10,000,000 BDT.` }, 400);
+          }
+          if (!Number.isFinite(nextFee) || nextFee < 0 || nextFee > 50) {
+            return json({ error: `Transaction charge must be between 0% and 50%.` }, 400);
+          }
+          current[idx] = {
+            ...current[idx],
+            ...(body || {}),
+            id: current[idx].id,
+            enabled: body?.enabled !== undefined ? Boolean(body.enabled) : current[idx].enabled,
+            minWithdrawal: Number(nextMin.toFixed(2)),
+            feePercent: Number(nextFee.toFixed(2))
+          };
+          this.data.settings = { ...this.data.settings, withdrawalMethods: current };
+          this.save();
+          this.emit('settings_updated', this.data.settings);
+          return json({ success: true, settings: this.data.settings });
         }
 
         if (pathname === '/api/admin/banners') {

@@ -16,13 +16,18 @@ import {
   Network,
   UserCheck,
   Search,
-  RefreshCw
+  RefreshCw,
+  Landmark
 } from 'lucide-react';
-import { DepositNetworkConfig } from '../../types';
+import { DepositNetworkConfig, WithdrawalMethodConfig, PaymentMethodBadge } from '../../types';
 import { DepositMarketLogo } from '../DepositMarketLogo';
 import { VerifiedBadge } from '../VerifiedBadge';
 import { VolumeVBadge } from '../VolumeVBadge';
-import { PaymentBadgeChip, VerifiedContactChips } from '../PaymentMethodLogos';
+import {
+  PaymentBadgeChip,
+  PaymentMethodSvg,
+  VerifiedContactChips
+} from '../PaymentMethodLogos';
 import { CountryFlag, getCountryByCode } from '../CountrySelector';
 
 const FALLBACK_DEPOSIT_NETWORKS: DepositNetworkConfig[] = [
@@ -90,8 +95,160 @@ const FALLBACK_DEPOSIT_NETWORKS: DepositNetworkConfig[] = [
     feeLabel: '0 USDT',
     explorerTxBase: 'https://etherscan.io/tx/',
     enabled: true
+  },
+  {
+    id: 'BINANCE_PAY',
+    code: 'Binance Pay',
+    name: 'Binance Pay (UID / Pay ID)',
+    shortLabel: 'Binance Pay',
+    logoKey: 'binance',
+    walletAddress: '482910537',
+    minDeposit: 5,
+    estimatedTime: 'Instant (~30 secs)',
+    confirmations: 'Instant Internal Transfer',
+    feeLabel: '0 USDT',
+    explorerTxBase: 'https://www.binance.com/',
+    enabled: true
+  },
+  {
+    id: 'BD_BKASH',
+    code: 'bKash',
+    name: 'bKash (Personal / Agent)',
+    shortLabel: 'bKash',
+    logoKey: 'bkash',
+    walletAddress: '01711000111',
+    minDeposit: 5,
+    estimatedTime: '~3 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://www.bkash.com/',
+    enabled: true
+  },
+  {
+    id: 'BD_NAGAD',
+    code: 'Nagad',
+    name: 'Nagad (Personal / Agent)',
+    shortLabel: 'Nagad',
+    logoKey: 'nagad',
+    walletAddress: '01811000222',
+    minDeposit: 5,
+    estimatedTime: '~3 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://nagad.com.bd/',
+    enabled: true
+  },
+  {
+    id: 'BD_ROCKET',
+    code: 'Rocket',
+    name: 'Rocket (DBBL Mobile Banking)',
+    shortLabel: 'Rocket',
+    logoKey: 'rocket',
+    walletAddress: '019110003334',
+    minDeposit: 5,
+    estimatedTime: '~5 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://www.dutchbanglabank.com/',
+    enabled: true
+  },
+  {
+    id: 'BD_UPAY',
+    code: 'Upay',
+    name: 'Upay (UCB Mobile Banking)',
+    shortLabel: 'Upay',
+    logoKey: 'upay',
+    walletAddress: '01611000444',
+    minDeposit: 5,
+    estimatedTime: '~5 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://www.upaybd.com/',
+    enabled: true
   }
 ];
+
+function isBinanceDepositMarket(net: DepositNetworkConfig): boolean {
+  const idLower = String(net.id || '').toLowerCase();
+  const logoLower = String(net.logoKey || '').toLowerCase();
+  const nameLower = String(net.name || '').toLowerCase();
+  return logoLower === 'binance' || idLower.includes('binance') || nameLower.includes('binance');
+}
+
+function isBdBankingDepositMarket(net: DepositNetworkConfig): boolean {
+  const idLower = String(net.id || '').toLowerCase();
+  const logoLower = String(net.logoKey || '').toLowerCase();
+  const nameLower = String(net.name || '').toLowerCase();
+  return (
+    idLower.startsWith('bd_') ||
+    ['bkash', 'nagad', 'rocket', 'upay'].includes(logoLower) ||
+    ['bkash', 'nagad', 'rocket', 'upay'].some((k) => idLower.includes(k) || nameLower.includes(k))
+  );
+}
+
+const FALLBACK_BD_WITHDRAWAL_METHODS: WithdrawalMethodConfig[] = [
+  {
+    id: 'BKASH',
+    name: 'bKash',
+    shortLabel: 'bKash',
+    logoKey: 'bkash',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-15 mins',
+    accountLabel: 'Your bKash Personal Number',
+    accountPlaceholder: '01XXXXXXXXX (11-digit bKash number)',
+    enabled: true
+  },
+  {
+    id: 'NAGAD',
+    name: 'Nagad',
+    shortLabel: 'Nagad',
+    logoKey: 'nagad',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-15 mins',
+    accountLabel: 'Your Nagad Personal Number',
+    accountPlaceholder: '01XXXXXXXXX (11-digit Nagad number)',
+    enabled: true
+  },
+  {
+    id: 'ROCKET',
+    name: 'Rocket',
+    shortLabel: 'Rocket',
+    logoKey: 'rocket',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-20 mins',
+    accountLabel: 'Your Rocket Account Number',
+    accountPlaceholder: '01XXXXXXXXX (11 or 12-digit Rocket number)',
+    enabled: true
+  },
+  {
+    id: 'UPAY',
+    name: 'Upay',
+    shortLabel: 'Upay',
+    logoKey: 'upay',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-15 mins',
+    accountLabel: 'Your Upay Personal Number',
+    accountPlaceholder: '01XXXXXXXXX (11-digit Upay number)',
+    enabled: true
+  }
+];
+
+function resolveBdBadgeMethod(methodIdOrNetwork?: string): PaymentMethodBadge {
+  const key = String(methodIdOrNetwork || '').trim().toLowerCase();
+  if (key.includes('bkash')) return 'bkash';
+  if (key.includes('nagad')) return 'nagad';
+  if (key.includes('rocket')) return 'rocket';
+  if (key.includes('upay')) return 'upay';
+  return 'crypto';
+}
 
 const UsdtLogo: React.FC<{ className?: string }> = ({ className = 'w-8 h-8' }) => (
   <svg
@@ -121,19 +278,25 @@ export const MobileWallet: React.FC = () => {
     submitDeposit,
     submitWithdrawal,
     addToast,
-    setIsAuthModalOpen
+    setIsAuthModalOpen,
+    t,
+    tr
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw' | 'agent'>('deposit');
+  const [depositChannel, setDepositChannel] = useState<'usdt' | 'binance' | 'bd'>('usdt');
   const [selectedNetworkId, setSelectedNetworkId] = useState<string>('BEP20');
+  const [selectedBinanceId, setSelectedBinanceId] = useState<string>('BINANCE_PAY');
+  const [selectedBdMethodId, setSelectedBdMethodId] = useState<string>('BD_BKASH');
   const [isNetworkSheetOpen, setIsNetworkSheetOpen] = useState<boolean>(false);
 
   const [depositAmount, setDepositAmount] = useState<string>('25');
   const [txHash, setTxHash] = useState<string>('');
   const [isSubmittingDeposit, setIsSubmittingDeposit] = useState(false);
 
-  const [withdrawAmount, setWithdrawAmount] = useState<string>('5');
+  const [withdrawAmount, setWithdrawAmount] = useState<string>('100');
   const [withdrawAddress, setWithdrawAddress] = useState<string>('');
+  const [selectedWithdrawMethodId, setSelectedWithdrawMethodId] = useState<string>('BKASH');
   const [isSubmittingWithdraw, setIsSubmittingWithdraw] = useState(false);
 
   const [depositQrUrl, setDepositQrUrl] = useState<string>('');
@@ -160,23 +323,99 @@ export const MobileWallet: React.FC = () => {
     return rawList.filter((n) => n.enabled);
   }, [settings]);
 
+  const usdtNetworks = useMemo<DepositNetworkConfig[]>(
+    () => availableNetworks.filter((n) => !isBinanceDepositMarket(n) && !isBdBankingDepositMarket(n)),
+    [availableNetworks]
+  );
+
+  const binanceNetworks = useMemo<DepositNetworkConfig[]>(
+    () => availableNetworks.filter((n) => isBinanceDepositMarket(n)),
+    [availableNetworks]
+  );
+
+  const bdDepositNetworks = useMemo<DepositNetworkConfig[]>(
+    () => availableNetworks.filter((n) => isBdBankingDepositMarket(n)),
+    [availableNetworks]
+  );
+
+  const activeUsdtNetwork = useMemo<DepositNetworkConfig | null>(() => {
+    if (usdtNetworks.length === 0) return null;
+    return usdtNetworks.find((n) => n.id === selectedNetworkId) || usdtNetworks[0];
+  }, [usdtNetworks, selectedNetworkId]);
+
+  const activeBinanceNetwork = useMemo<DepositNetworkConfig | null>(() => {
+    if (binanceNetworks.length === 0) return null;
+    return binanceNetworks.find((n) => n.id === selectedBinanceId) || binanceNetworks[0];
+  }, [binanceNetworks, selectedBinanceId]);
+
+  const activeBdDepositNetwork = useMemo<DepositNetworkConfig | null>(() => {
+    if (bdDepositNetworks.length === 0) return null;
+    return bdDepositNetworks.find((n) => n.id === selectedBdMethodId) || bdDepositNetworks[0];
+  }, [bdDepositNetworks, selectedBdMethodId]);
+
   const activeNetwork = useMemo<DepositNetworkConfig | null>(() => {
-    if (availableNetworks.length === 0) return null;
-    return availableNetworks.find((n) => n.id === selectedNetworkId) || availableNetworks[0];
-  }, [availableNetworks, selectedNetworkId]);
+    if (depositChannel === 'binance') return activeBinanceNetwork;
+    if (depositChannel === 'bd') return activeBdDepositNetwork;
+    return activeUsdtNetwork;
+  }, [depositChannel, activeBinanceNetwork, activeBdDepositNetwork, activeUsdtNetwork]);
 
   useEffect(() => {
-    if (availableNetworks.length > 0 && !availableNetworks.some((n) => n.id === selectedNetworkId)) {
-      setSelectedNetworkId(availableNetworks[0].id);
+    if (usdtNetworks.length > 0 && !usdtNetworks.some((n) => n.id === selectedNetworkId)) {
+      setSelectedNetworkId(usdtNetworks[0].id);
     }
-  }, [availableNetworks, selectedNetworkId]);
+  }, [usdtNetworks, selectedNetworkId]);
+
+  useEffect(() => {
+    if (binanceNetworks.length > 0 && !binanceNetworks.some((n) => n.id === selectedBinanceId)) {
+      setSelectedBinanceId(binanceNetworks[0].id);
+    }
+  }, [binanceNetworks, selectedBinanceId]);
+
+  useEffect(() => {
+    if (bdDepositNetworks.length > 0 && !bdDepositNetworks.some((n) => n.id === selectedBdMethodId)) {
+      setSelectedBdMethodId(bdDepositNetworks[0].id);
+    }
+  }, [bdDepositNetworks, selectedBdMethodId]);
+
+  const withdrawalsEnabled = settings?.withdrawalsEnabled !== false;
+  const bdtRate = Math.max(1, Number(settings?.bdtExchangeRate || 120));
+
+  const availableWithdrawalMethods = useMemo<WithdrawalMethodConfig[]>(() => {
+    const rawList =
+      Array.isArray(settings?.withdrawalMethods) &&
+      settings.withdrawalMethods.some((m) => ['BKASH', 'NAGAD', 'ROCKET', 'UPAY'].includes(m.id.toUpperCase()))
+        ? settings.withdrawalMethods
+        : FALLBACK_BD_WITHDRAWAL_METHODS;
+    return rawList.filter((m) => m.enabled);
+  }, [settings]);
+
+  const activeWithdrawalMethod = useMemo<WithdrawalMethodConfig | null>(() => {
+    if (!withdrawalsEnabled || availableWithdrawalMethods.length === 0) return null;
+    return (
+      availableWithdrawalMethods.find((m) => m.id === selectedWithdrawMethodId) ||
+      availableWithdrawalMethods[0]
+    );
+  }, [withdrawalsEnabled, availableWithdrawalMethods, selectedWithdrawMethodId]);
+
+  useEffect(() => {
+    if (
+      availableWithdrawalMethods.length > 0 &&
+      !availableWithdrawalMethods.some((m) => m.id === selectedWithdrawMethodId)
+    ) {
+      setSelectedWithdrawMethodId(availableWithdrawalMethods[0].id);
+    }
+  }, [availableWithdrawalMethods, selectedWithdrawMethodId]);
 
   const activeDepositAddress = activeNetwork?.walletAddress || '';
   const minDeposit = activeNetwork?.minDeposit || settings?.minDeposit || 10;
-  const minWithdrawal = settings?.minWithdrawal || 2;
-  const feePercent = settings?.withdrawalFeePercent || 1.0;
+  const minWithdrawalBdt = Number(
+    activeWithdrawalMethod?.minWithdrawal ?? settings?.minWithdrawalBdt ?? 100
+  );
+  const feePercent = Number(
+    activeWithdrawalMethod?.feePercent ?? settings?.withdrawalFeePercent ?? 2.0
+  );
 
-  // Generate QR for currently selected network deposit address with H error correction for centered USDT logo
+  // Generate QR for currently selected deposit address / Binance Pay ID
   useEffect(() => {
     if (activeDepositAddress) {
       QRCode.toDataURL(activeDepositAddress, {
@@ -203,12 +442,43 @@ export const MobileWallet: React.FC = () => {
     if (!activeDepositAddress || !activeNetwork) return;
     navigator.clipboard.writeText(activeDepositAddress);
     setCopiedAddress(true);
-    addToast(`${activeNetwork.shortLabel} address copied!`, 'success');
+    addToast(
+      depositChannel === 'binance'
+        ? 'Binance Pay ID / UID copied!'
+        : depositChannel === 'bd'
+        ? `${activeNetwork.shortLabel} account number copied!`
+        : `${activeNetwork.shortLabel} address copied!`,
+      'success'
+    );
     setTimeout(() => setCopiedAddress(false), 2000);
   };
 
+  const handleSwitchDepositChannel = (channel: 'usdt' | 'binance' | 'bd') => {
+    setDepositChannel(channel);
+    setIsNetworkSheetOpen(false);
+    setCopiedAddress(false);
+    const targetNet =
+      channel === 'binance'
+        ? activeBinanceNetwork
+        : channel === 'bd'
+        ? activeBdDepositNetwork
+        : activeUsdtNetwork;
+    if (targetNet) {
+      const currentAmt = Number(depositAmount);
+      if (!isNaN(currentAmt) && currentAmt < targetNet.minDeposit) {
+        setDepositAmount(String(targetNet.minDeposit));
+      }
+    }
+  };
+
   const handleSelectNetwork = (net: DepositNetworkConfig) => {
-    setSelectedNetworkId(net.id);
+    if (isBinanceDepositMarket(net)) {
+      setSelectedBinanceId(net.id);
+    } else if (isBdBankingDepositMarket(net)) {
+      setSelectedBdMethodId(net.id);
+    } else {
+      setSelectedNetworkId(net.id);
+    }
     setIsNetworkSheetOpen(false);
     const currentAmt = Number(depositAmount);
     if (!isNaN(currentAmt) && currentAmt < net.minDeposit) {
@@ -224,7 +494,14 @@ export const MobileWallet: React.FC = () => {
     }
 
     if (!activeNetwork) {
-      addToast('No deposit market is currently enabled.', 'error');
+      addToast(
+        depositChannel === 'binance'
+          ? 'Binance deposits are currently disabled.'
+          : depositChannel === 'bd'
+          ? 'Bangladesh Banking deposits are currently disabled.'
+          : 'No USDT deposit network is currently enabled.',
+        'error'
+      );
       return;
     }
 
@@ -235,7 +512,14 @@ export const MobileWallet: React.FC = () => {
     }
 
     if (!txHash.trim() || txHash.trim().length < 6) {
-      addToast('Please enter a valid Transaction Hash / TrxID / Order ID.', 'error');
+      addToast(
+        depositChannel === 'binance'
+          ? 'Please enter a valid Binance Order ID / Internal TxID.'
+          : depositChannel === 'bd'
+          ? `Please enter a valid ${activeNetwork.shortLabel} TrxID.`
+          : 'Please enter a valid Transaction Hash / TxID.',
+        'error'
+      );
       return;
     }
 
@@ -256,28 +540,48 @@ export const MobileWallet: React.FC = () => {
       return;
     }
 
-    const num = Number(withdrawAmount);
-    if (isNaN(num) || num < minWithdrawal) {
-      addToast(`Minimum withdrawal is $${minWithdrawal} USDT BEP-20.`, 'error');
+    if (!withdrawalsEnabled || !activeWithdrawalMethod) {
+      addToast('Withdrawals are currently turned off by Admin.', 'error');
       return;
     }
 
-    if (currentUser.balance < num) {
-      addToast(`Insufficient balance. You have $${currentUser.balance.toFixed(2)} USDT.`, 'error');
+    const numBdt = Number(withdrawAmount);
+    if (isNaN(numBdt) || numBdt < minWithdrawalBdt) {
+      addToast(`Minimum withdrawal for ${activeWithdrawalMethod.name} is ৳${minWithdrawalBdt} BDT.`, 'error');
       return;
     }
 
-    if (!/^0x[a-fA-F0-9]{40}$/.test(withdrawAddress.trim())) {
-      addToast('Invalid BEP-20 address. Must start with 0x and be 42 characters long.', 'error');
+    const cleanNumber = withdrawAddress.replace(/[\s-]/g, '').trim();
+    const validPhone =
+      activeWithdrawalMethod.id === 'ROCKET'
+        ? /^01[3-9]\d{8,9}$/.test(cleanNumber)
+        : /^01[3-9]\d{8}$/.test(cleanNumber);
+    if (!validPhone) {
+      addToast(
+        activeWithdrawalMethod.id === 'ROCKET'
+          ? 'Enter a valid 11 or 12-digit Bangladeshi Rocket number (e.g. 017XXXXXXXX).'
+          : `Enter a valid 11-digit Bangladeshi ${activeWithdrawalMethod.name} number (e.g. 017XXXXXXXX).`,
+        'error'
+      );
+      return;
+    }
+
+    const usdtRequired = Number((numBdt / bdtRate).toFixed(2));
+    if (currentUser.balance < usdtRequired) {
+      addToast(
+        `Insufficient balance. Need $${usdtRequired.toFixed(2)} USDT (৳${numBdt.toFixed(0)} BDT). Available: $${currentUser.balance.toFixed(2)} USDT.`,
+        'error'
+      );
       return;
     }
 
     setIsSubmittingWithdraw(true);
-    const res = await submitWithdrawal(num, withdrawAddress.trim());
+    const res = await submitWithdrawal(numBdt, cleanNumber, activeWithdrawalMethod.id);
     setIsSubmittingWithdraw(false);
 
     if (res.success) {
       setWithdrawAddress('');
+      setWithdrawAmount(String(minWithdrawalBdt));
     }
   };
 
@@ -311,9 +615,11 @@ export const MobileWallet: React.FC = () => {
     setIsRefreshingAgents(false);
   };
 
-  const numWithdraw = Number(withdrawAmount) || 0;
-  const calculatedFee = Number(((numWithdraw * feePercent) / 100).toFixed(2));
-  const finalReceive = Math.max(0, Number((numWithdraw - calculatedFee).toFixed(2)));
+  const maxBdtAvailable = currentUser ? Math.floor(currentUser.balance * bdtRate) : 0;
+  const numWithdrawBdt = Math.max(0, Number(withdrawAmount) || 0);
+  const calculatedFeeBdt = Number(((numWithdrawBdt * feePercent) / 100).toFixed(2));
+  const finalReceiveBdt = Math.max(0, Number((numWithdrawBdt - calculatedFeeBdt).toFixed(2)));
+  const requiredUsdtCost = Number((numWithdrawBdt / bdtRate).toFixed(2));
 
   return (
     <div className="pb-24 space-y-4 px-3 pt-3">
@@ -329,7 +635,7 @@ export const MobileWallet: React.FC = () => {
               ${currentUser ? currentUser.balance.toFixed(2) : '0.00'}{' '}
               <span className="text-sm font-bold text-amber-400">USDT</span>
             </div>
-            <span className="text-[11px] text-slate-400">Available Liquid Balance</span>
+            <span className="text-[11px] text-slate-400">{t.wallet.balanceLabel}</span>
           </div>
 
           <div className="w-12 h-12 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-center">
@@ -339,14 +645,14 @@ export const MobileWallet: React.FC = () => {
 
         <div className="grid grid-cols-2 gap-2 mt-4 pt-3 border-t border-slate-800">
           <div className="bg-slate-950/70 rounded-xl p-2.5 border border-slate-800">
-            <span className="text-[10px] text-slate-400 block font-medium">Total Deposited</span>
+            <span className="text-[10px] text-slate-400 block font-medium">{t.wallet.totalDeposited}</span>
             <span className="text-xs font-black text-emerald-400 tabular-nums">
               ${currentUser ? currentUser.totalDeposited.toFixed(2) : '0.00'} USDT
             </span>
           </div>
 
           <div className="bg-slate-950/70 rounded-xl p-2.5 border border-slate-800">
-            <span className="text-[10px] text-slate-400 block font-medium">Total Withdrawn</span>
+            <span className="text-[10px] text-slate-400 block font-medium">{t.wallet.totalWithdrawn}</span>
             <span className="text-xs font-black text-slate-300 tabular-nums">
               ${currentUser ? currentUser.totalWithdrawn.toFixed(2) : '0.00'} USDT
             </span>
@@ -365,7 +671,7 @@ export const MobileWallet: React.FC = () => {
           }`}
         >
           <ArrowDownToLine className="w-3.5 h-3.5" />
-          <span>Deposit</span>
+          <span>{t.wallet.depositTab}</span>
         </button>
 
         <button
@@ -377,7 +683,7 @@ export const MobileWallet: React.FC = () => {
           }`}
         >
           <ArrowUpFromLine className="w-3.5 h-3.5" />
-          <span>Withdraw</span>
+          <span>{t.wallet.withdrawTab}</span>
         </button>
 
         <button
@@ -392,256 +698,561 @@ export const MobileWallet: React.FC = () => {
           }`}
         >
           <UserCheck className="w-3.5 h-3.5" />
-          <span>Agent</span>
+          <span>{t.wallet.agentTab}</span>
         </button>
       </div>
 
-      {/* 3. BINANCE-STYLE DEPOSIT TAB */}
+      {/* 3. DEPOSIT TAB: TOP USDT | BINANCE | BD BANKING SWITCHER + MODAL NETWORK SELECTOR */}
       {activeTab === 'deposit' && (
         <div className="space-y-4">
-          {!activeNetwork ? (
-            <div className="rounded-2xl bg-[#181A20] border border-[#2B3139] p-6 text-center space-y-2.5 shadow-xl">
-              <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mx-auto text-[#F0B90B]">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <h3 className="text-sm font-black text-white">Deposit markets are currently disabled</h3>
-              <p className="text-xs text-slate-400">
-                Markets will appear here once an admin enables a deposit network.
-              </p>
+          <div className="rounded-2xl bg-[#181A20] border border-[#2B3139] p-4 space-y-4 shadow-xl">
+            {/* Top 3-Way Asset Switcher: [ USDT ] [ Binance ] [ BD Banking ] */}
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#0B0E11] border border-[#2B3139]">
+              <button
+                type="button"
+                onClick={() => handleSwitchDepositChannel('usdt')}
+                className={`min-h-[44px] px-2 py-2 rounded-lg text-[11px] font-black transition-all flex items-center justify-center space-x-1.5 whitespace-nowrap ${
+                  depositChannel === 'usdt'
+                    ? 'bg-[#26A17B] text-white shadow-md shadow-[#26A17B]/25'
+                    : 'text-slate-300 hover:text-white hover:bg-[#181A20]'
+                }`}
+              >
+                <UsdtLogo className="w-4 h-4 shrink-0" />
+                <span>{t.wallet.usdtChannel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSwitchDepositChannel('binance')}
+                className={`min-h-[44px] px-2 py-2 rounded-lg text-[11px] font-black transition-all flex items-center justify-center space-x-1.5 whitespace-nowrap ${
+                  depositChannel === 'binance'
+                    ? 'bg-[#F0B90B] text-slate-950 shadow-md shadow-[#F0B90B]/25'
+                    : 'text-slate-300 hover:text-white hover:bg-[#181A20]'
+                }`}
+              >
+                <DepositMarketLogo logoKey="binance" className="w-4 h-4 shrink-0" />
+                <span>{t.wallet.binanceChannel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSwitchDepositChannel('bd')}
+                className={`min-h-[44px] px-2 py-2 rounded-lg text-[11px] font-black transition-all flex items-center justify-center space-x-1.5 whitespace-nowrap ${
+                  depositChannel === 'bd'
+                    ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25'
+                    : 'text-slate-300 hover:text-white hover:bg-[#181A20]'
+                }`}
+              >
+                <Landmark className="w-4 h-4 shrink-0" />
+                <span>{t.wallet.bdBankingChannel}</span>
+              </button>
             </div>
-          ) : (
-            <div className="rounded-2xl bg-[#181A20] border border-[#2B3139] p-4 space-y-4 shadow-xl">
-              {/* Binance Asset Header: USDT Logo + Asset Name */}
-              <div className="flex items-center justify-between pb-3 border-b border-[#2B3139]">
-                <div className="flex items-center space-x-3">
-                  <UsdtLogo className="w-9 h-9 shrink-0 shadow-md" />
-                  <div>
-                    <div className="flex items-center space-x-1.5">
-                      <h3 className="text-base font-black text-white tracking-tight">Deposit USDT</h3>
-                      <span className="text-[11px] font-medium text-slate-400">TetherUS</span>
-                    </div>
-                    <p className="text-[11px] text-[#F0B90B] font-semibold">
-                      Multi-Market & Network Deposit
-                    </p>
-                  </div>
+
+            {!activeNetwork ? (
+              <div className="rounded-xl bg-[#0B0E11] border border-[#2B3139] p-6 text-center space-y-2.5">
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mx-auto text-[#F0B90B]">
+                  <AlertTriangle className="w-6 h-6" />
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] text-slate-400 block">Minimum</span>
-                  <span className="text-xs font-black text-[#F0B90B] tabular-nums">
-                    {minDeposit} USDT
-                  </span>
-                </div>
+                <h3 className="text-sm font-black text-white">
+                  {depositChannel === 'binance'
+                    ? tr('Binance Deposits Temporarily Paused', 'Binance ডিপোজিট সাময়িকভাবে বন্ধ আছে')
+                    : depositChannel === 'bd'
+                    ? tr('Bangladesh Banking Deposits Paused', 'বাংলাদেশ ব্যাংকিং ডিপোজিট সাময়িকভাবে বন্ধ আছে')
+                    : tr('USDT Deposit Networks Disabled', 'USDT ডিপোজিট নেটওয়ার্ক বন্ধ রয়েছে')}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {depositChannel === 'binance'
+                    ? tr(
+                        'Binance Pay transfers are currently disabled by Admin. Try USDT or BD Banking deposit.',
+                        'Binance Pay ট্রান্সফার বর্তমানে অ্যাডমিন কর্তৃক বন্ধ আছে। USDT বা BD ব্যাংকিং ব্যবহার করুন।'
+                      )
+                    : depositChannel === 'bd'
+                    ? tr(
+                        'bKash, Nagad, Rocket, and Upay deposit channels are currently disabled by Admin.',
+                        'বিকাশ, নগদ, রকেট ও উপায় ডিপোজিট চ্যানেল বর্তমানে অ্যাডমিন কর্তৃক বন্ধ রয়েছে।'
+                      )
+                    : tr(
+                        'Networks will appear once an admin enables a USDT deposit network.',
+                        'অ্যাডমিন নেটওয়ার্ক চালু করলে এখানে দেখা যাবে।'
+                      )}
+                </p>
               </div>
-
-              {/* Network / Market Selection Control */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-slate-300 flex items-center space-x-1.5">
-                    <Network className="w-3.5 h-3.5 text-[#F0B90B]" />
-                    <span>Select Market / Network</span>
-                  </span>
-                  <span className="text-[10px] text-slate-400 tabular-nums">
-                    {availableNetworks.length} markets active
-                  </span>
-                </div>
-
-                {/* Active Market Dropdown Button WITH Logo */}
-                <button
-                  type="button"
-                  onClick={() => setIsNetworkSheetOpen(true)}
-                  className="w-full min-h-[52px] px-3 py-2.5 rounded-xl bg-[#0B0E11] border border-[#2B3139] hover:border-[#F0B90B]/60 transition-colors flex items-center justify-between gap-3 text-left"
-                >
-                  <div className="flex items-center space-x-3 min-w-0">
-                    <DepositMarketLogo
-                      network={activeNetwork}
-                      className="w-8 h-8 shrink-0 rounded-full shadow-sm"
-                    />
-                    <div className="min-w-0">
+            ) : (
+              <>
+                {/* Asset & Mode Header */}
+                <div className="flex items-center justify-between pb-3 border-b border-[#2B3139]">
+                  <div className="flex items-center space-x-3">
+                    {depositChannel === 'bd' ? (
+                      <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-400 shrink-0 shadow-md">
+                        <Landmark className="w-5 h-5" />
+                      </div>
+                    ) : depositChannel === 'binance' ? (
+                      <DepositMarketLogo network={activeNetwork} className="w-9 h-9 shrink-0 shadow-md" />
+                    ) : (
+                      <UsdtLogo className="w-9 h-9 shrink-0 shadow-md" />
+                    )}
+                    <div>
                       <div className="flex items-center space-x-1.5">
-                        <span className="text-xs font-black text-white whitespace-nowrap">{activeNetwork.code}</span>
-                        <span className="text-slate-500">·</span>
-                        <span className="text-[11px] text-slate-300 truncate">{activeNetwork.name}</span>
+                        <h3 className="text-base font-black text-white tracking-tight">
+                          {depositChannel === 'bd'
+                            ? t.wallet.bangladeshBanking
+                            : depositChannel === 'binance'
+                            ? t.wallet.depositViaBinance
+                            : t.wallet.depositUsdt}
+                        </h3>
+                        <span className="text-[11px] font-medium text-slate-400">
+                          {depositChannel === 'bd'
+                            ? activeNetwork.shortLabel
+                            : depositChannel === 'binance'
+                            ? 'Binance Pay'
+                            : 'TetherUS'}
+                        </span>
                       </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5 flex items-center space-x-2 tabular-nums">
-                        <span>Min: {activeNetwork.minDeposit} USDT</span>
-                        <span>·</span>
-                        <span className="text-emerald-400 font-semibold">Est: {activeNetwork.estimatedTime}</span>
-                      </div>
-                    </div>
-                  </div>
-                  <ChevronDown className="w-4 h-4 text-[#F0B90B] shrink-0" />
-                </button>
-
-                {/* Quick 1-Tap Market Switcher WITH Logos */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-                  {availableNetworks.map((net) => {
-                    const isSelected = net.id === activeNetwork.id;
-                    return (
-                      <button
-                        key={net.id}
-                        type="button"
-                        onClick={() => handleSelectNetwork(net)}
-                        className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold shrink-0 whitespace-nowrap transition-all border flex items-center space-x-1.5 ${
-                          isSelected
-                            ? 'bg-[#F0B90B]/15 text-[#F0B90B] border-[#F0B90B]'
-                            : 'bg-[#0B0E11] text-slate-300 border-[#2B3139] hover:text-white hover:border-slate-600'
+                      <p
+                        className={`text-[11px] font-semibold ${
+                          depositChannel === 'bd' ? 'text-emerald-400' : 'text-[#F0B90B]'
                         }`}
                       >
-                        <DepositMarketLogo network={net} className="w-4 h-4 shrink-0" />
-                        <span>{net.id}</span>
-                        <span className="text-slate-500">·</span>
-                        <span className="tabular-nums text-[10px] opacity-85">{net.minDeposit} USDT</span>
-                      </button>
-                    );
-                  })}
+                        {depositChannel === 'bd'
+                          ? tr('bKash · Nagad · Rocket · Upay (BDT → USDT)', 'বিকাশ · নগদ · রকেট · উপায় (টাকা → USDT)')
+                          : depositChannel === 'binance'
+                          ? tr('Instant Binance Pay / UID Transfer', 'তাৎক্ষণিক Binance Pay / UID ট্রান্সফার')
+                          : tr('Multi-Chain On-Chain Deposit', 'মাল্টি-চেইন অন-চেইন ডিপোজিট')}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[10px] text-slate-400 block">{t.wallet.minimum}</span>
+                    <span className="text-xs font-black text-[#F0B90B] tabular-nums">
+                      {minDeposit} USDT
+                    </span>
+                    {depositChannel === 'bd' && (
+                      <span className="text-[10px] text-emerald-400 font-bold block tabular-nums">
+                        ৳{(minDeposit * bdtRate).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              {/* QR Code with centered Market / USDT emblem & Wallet address */}
-              <div className="flex flex-col items-center justify-center p-4 bg-[#0B0E11] rounded-xl border border-[#2B3139] space-y-3">
-                {depositQrUrl && (
-                  <div className="relative p-2.5 bg-white rounded-xl shadow-md">
-                    <img src={depositQrUrl} alt={`${activeNetwork.name} Deposit QR`} className="w-36 h-36" />
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="p-1 bg-white rounded-full shadow">
-                        <DepositMarketLogo network={activeNetwork} className="w-7 h-7" />
-                      </div>
+                {/* BD Banking Wallet Selector (bKash / Nagad / Rocket / Upay) */}
+                {depositChannel === 'bd' && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-slate-300 flex items-center space-x-1.5">
+                        <Landmark className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>{t.wallet.selectMobileBanking}</span>
+                      </span>
+                      <span className="text-[10px] text-emerald-400 font-bold tabular-nums">
+                        $1 = ৳{bdtRate} BDT
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {bdDepositNetworks.map((net) => {
+                        const isSelected = net.id === activeNetwork.id;
+                        return (
+                          <button
+                            key={net.id}
+                            type="button"
+                            onClick={() => handleSelectNetwork(net)}
+                            className={`p-2.5 rounded-xl border text-left transition-all flex items-center space-x-2.5 min-h-[54px] ${
+                              isSelected
+                                ? 'bg-emerald-500/15 border-emerald-500 shadow-md shadow-emerald-500/10'
+                                : 'bg-[#0B0E11] border-[#2B3139] hover:border-slate-600'
+                            }`}
+                          >
+                            <DepositMarketLogo network={net} className="w-8 h-8 rounded-lg shrink-0" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-black text-white truncate">
+                                  {net.shortLabel}
+                                </span>
+                                {isSelected && (
+                                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 stroke-[3]" />
+                                )}
+                              </div>
+                              <div className="text-[10px] text-slate-400 tabular-nums truncate">
+                                Min ${net.minDeposit} · ৳{(net.minDeposit * bdtRate).toLocaleString()}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
 
-                <div className="w-full space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] text-slate-400">
-                    <span className="flex items-center space-x-1.5">
-                      <DepositMarketLogo network={activeNetwork} className="w-3.5 h-3.5 shrink-0" />
-                      <span>Deposit Address ({activeNetwork.code})</span>
-                    </span>
-                    <span className="text-emerald-400 font-semibold">{activeNetwork.estimatedTime}</span>
-                  </div>
-                  <div className="flex items-center space-x-2 bg-[#181A20] border border-[#2B3139] rounded-xl px-3 py-2">
-                    <span className="text-[11px] font-mono text-white break-all flex-1 leading-relaxed">
-                      {activeDepositAddress}
-                    </span>
+                {/* Network / Change Network Control (USDT & multi-channel Binance): NO inline network list below — tap inside to view & select */}
+                {((depositChannel === 'usdt') || (depositChannel === 'binance' && binanceNetworks.length > 1)) && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-slate-300 flex items-center space-x-1.5">
+                        <Network className="w-3.5 h-3.5 text-[#F0B90B]" />
+                        <span>
+                          {depositChannel === 'binance' ? t.wallet.binanceChannelLabel : t.wallet.network}
+                        </span>
+                      </span>
+                      <span className="text-[10px] text-slate-400 tabular-nums">
+                        {depositChannel === 'binance' ? binanceNetworks.length : usdtNetworks.length}{' '}
+                        {tr('available', 'টি উপলব্ধ')}
+                      </span>
+                    </div>
+
                     <button
                       type="button"
-                      onClick={copyWallet}
-                      className="min-w-[40px] min-h-[40px] rounded-lg bg-[#F0B90B]/15 hover:bg-[#F0B90B]/25 text-[#F0B90B] transition-colors shrink-0 flex items-center justify-center"
-                      title="Copy Address"
+                      onClick={() => setIsNetworkSheetOpen(true)}
+                      className="w-full min-h-[56px] px-3.5 py-3 rounded-xl bg-[#0B0E11] border border-[#2B3139] hover:border-[#F0B90B]/70 active:scale-[0.99] transition-all flex items-center justify-between gap-3 text-left"
                     >
-                      {copiedAddress ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      <div className="flex items-center space-x-3 min-w-0">
+                        <DepositMarketLogo
+                          network={activeNetwork}
+                          className="w-8 h-8 shrink-0 rounded-full shadow-sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center space-x-1.5">
+                            <span className="text-xs font-black text-white whitespace-nowrap">
+                              {activeNetwork.code}
+                            </span>
+                            <span className="text-slate-500">·</span>
+                            <span className="text-[11px] text-slate-300 truncate">
+                              {activeNetwork.name}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-0.5 flex items-center space-x-2 tabular-nums">
+                            <span>{t.wallet.minimum}: {activeNetwork.minDeposit} USDT</span>
+                            <span>·</span>
+                            <span className="text-emerald-400 font-semibold">
+                              {activeNetwork.estimatedTime}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center space-x-1 shrink-0 text-[#F0B90B]">
+                        <span className="text-[10px] font-bold whitespace-nowrap">{t.wallet.changeNetwork}</span>
+                        <ChevronDown className="w-4 h-4" />
+                      </div>
                     </button>
                   </div>
-                </div>
-              </div>
+                )}
 
-              {/* Binance-style Market Parameters Summary */}
-              <div className="rounded-xl bg-[#0B0E11] border border-[#2B3139] divide-y divide-[#2B3139] text-xs">
-                <div className="flex items-center justify-between px-3 py-2.5 gap-2">
-                  <span className="text-slate-400">Market / Network</span>
-                  <span className="font-bold text-white flex items-center space-x-1.5 text-right">
-                    <DepositMarketLogo network={activeNetwork} className="w-4 h-4 shrink-0" />
-                    <span>{activeNetwork.name}</span>
-                  </span>
-                </div>
-                <div className="flex items-center justify-between px-3 py-2.5">
-                  <span className="text-slate-400">Minimum Deposit</span>
-                  <span className="font-black text-[#F0B90B] tabular-nums">{minDeposit.toFixed(2)} USDT</span>
-                </div>
-                <div className="flex items-center justify-between px-3 py-2.5">
-                  <span className="text-slate-400 flex items-center space-x-1">
-                    <Clock className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Estimated Arrival</span>
-                  </span>
-                  <span className="font-bold text-emerald-400">{activeNetwork.estimatedTime}</span>
-                </div>
-                <div className="flex items-center justify-between px-3 py-2.5">
-                  <span className="text-slate-400">Confirmations & Fee</span>
-                  <span className="font-medium text-slate-200">
-                    {activeNetwork.confirmations} · Fee: {activeNetwork.feeLabel}
-                  </span>
-                </div>
-              </div>
+                {/* QR Code (USDT & Binance) & Copyable Receiving Account / Address */}
+                <div className="flex flex-col items-center justify-center p-4 bg-[#0B0E11] rounded-xl border border-[#2B3139] space-y-3">
+                  {depositChannel !== 'bd' && depositQrUrl && (
+                    <div className="relative p-2.5 bg-white rounded-xl shadow-md">
+                      <img
+                        src={depositQrUrl}
+                        alt={
+                          depositChannel === 'binance'
+                            ? 'Binance Pay Deposit QR'
+                            : `${activeNetwork.name} Deposit QR`
+                        }
+                        className="w-36 h-36"
+                      />
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <div className="p-1 bg-white rounded-full shadow">
+                          <DepositMarketLogo network={activeNetwork} className="w-7 h-7" />
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
-              {/* Network Notice */}
-              <div className="bg-[#F0B90B]/10 border border-[#F0B90B]/30 rounded-xl p-3 text-[11px] text-amber-200 space-y-1">
-                <p className="font-bold flex items-center space-x-1.5 text-[#F0B90B]">
-                  <DepositMarketLogo network={activeNetwork} className="w-4 h-4 shrink-0" />
-                  <span>Important Notice ({activeNetwork.code}):</span>
-                </p>
-                <p>
-                  1. Please send funds only via the <strong className="text-white">{activeNetwork.name}</strong> market/network. Sending through a wrong network will not be credited.
-                </p>
-                <p>
-                  2. Minimum deposit is <strong className="text-[#F0B90B] tabular-nums">{minDeposit} USDT</strong> and estimated arrival is <strong className="text-emerald-400">{activeNetwork.estimatedTime}</strong>.
-                </p>
-                <p>3. After transferring, submit your TxHash / TrxID and amount below.</p>
-              </div>
-
-              {/* Submission Form */}
-              <form onSubmit={handleDepositSubmit} className="space-y-3 pt-1">
-                <div>
-                  <label className="text-[11px] font-bold text-slate-300 block mb-1">
-                    Deposit Amount (USDT) — Minimum {minDeposit} USDT
-                  </label>
-                  <div className="relative">
-                    <DollarSign className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="number"
-                      min={minDeposit}
-                      step="0.01"
-                      value={depositAmount}
-                      onChange={(e) => setDepositAmount(e.target.value)}
-                      required
-                      placeholder={`Min ${minDeposit} USDT`}
-                      className="w-full min-h-[44px] bg-[#0B0E11] border border-[#2B3139] rounded-xl pl-9 pr-3 py-2 text-xs text-white tabular-nums placeholder-slate-500 focus:outline-none focus:border-[#F0B90B]"
-                    />
+                  <div className="w-full space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span className="flex items-center space-x-1.5">
+                        <DepositMarketLogo network={activeNetwork} className="w-4 h-4 shrink-0 rounded" />
+                        <span>
+                          {depositChannel === 'bd'
+                            ? `${activeNetwork.shortLabel} ${t.wallet.receivingNumber}`
+                            : depositChannel === 'binance'
+                            ? t.wallet.binancePayId
+                            : `${t.wallet.depositAddress} (${activeNetwork.code})`}
+                        </span>
+                      </span>
+                      <span className="text-emerald-400 font-semibold">{activeNetwork.estimatedTime}</span>
+                    </div>
+                    <div className="flex items-center space-x-2 bg-[#181A20] border border-[#2B3139] rounded-xl px-3 py-2">
+                      <span
+                        className={`font-mono text-white break-all flex-1 leading-relaxed select-all ${
+                          depositChannel === 'bd' ? 'text-sm font-black tracking-wider text-emerald-300' : 'text-[11px]'
+                        }`}
+                      >
+                        {activeDepositAddress}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={copyWallet}
+                        className={`min-w-[40px] min-h-[40px] rounded-lg transition-colors shrink-0 flex items-center justify-center ${
+                          depositChannel === 'bd'
+                            ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400'
+                            : 'bg-[#F0B90B]/15 hover:bg-[#F0B90B]/25 text-[#F0B90B]'
+                        }`}
+                        title={
+                          depositChannel === 'bd'
+                            ? 'Copy Number'
+                            : depositChannel === 'binance'
+                            ? 'Copy Binance Pay ID'
+                            : 'Copy Address'
+                        }
+                      >
+                        {copiedAddress ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <div>
-                  <label className="text-[11px] font-bold text-slate-300 block mb-1">
-                    Transaction ID / Hash (TxID / TrxID / Order ID)
-                  </label>
-                  <input
-                    type="text"
-                    value={txHash}
-                    onChange={(e) => setTxHash(e.target.value)}
-                    required
-                    placeholder={
-                      activeNetwork.id === 'TRC20'
-                        ? 'Enter TRC-20 TxID...'
-                        : activeNetwork.id === 'SOL'
-                        ? 'Enter Solana Signature / TxID...'
-                        : activeNetwork.id.includes('BKASH') || activeNetwork.id.includes('NAGAD')
-                        ? 'Enter TrxID...'
-                        : activeNetwork.id.includes('BINANCE') || activeNetwork.id.includes('BYBIT') || activeNetwork.id.includes('OKX')
-                        ? 'Enter Order ID / Internal TxID...'
-                        : 'e.g. 0x3a9b1c7849f283d8e901bca293847fec...'
-                    }
-                    className="w-full min-h-[44px] bg-[#0B0E11] border border-[#2B3139] rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-[#F0B90B]"
-                  />
+                {/* Parameters Summary */}
+                <div className="rounded-xl bg-[#0B0E11] border border-[#2B3139] divide-y divide-[#2B3139] text-xs">
+                  <div className="flex items-center justify-between px-3 py-2.5 gap-2">
+                    <span className="text-slate-400">
+                      {depositChannel === 'bd'
+                        ? t.wallet.paymentChannel
+                        : depositChannel === 'binance'
+                        ? t.wallet.paymentMethod
+                        : t.wallet.selectedNetwork}
+                    </span>
+                    <span className="font-bold text-white flex items-center space-x-1.5 text-right">
+                      <DepositMarketLogo network={activeNetwork} className="w-4 h-4 shrink-0 rounded" />
+                      <span>{activeNetwork.name}</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between px-3 py-2.5">
+                    <span className="text-slate-400">{t.wallet.minimumDeposit}</span>
+                    <span className="font-black text-[#F0B90B] tabular-nums">
+                      {minDeposit.toFixed(2)} USDT
+                      {depositChannel === 'bd' && ` (৳${(minDeposit * bdtRate).toLocaleString()} BDT)`}
+                    </span>
+                  </div>
+                  {depositChannel === 'bd' && (
+                    <div className="flex items-center justify-between px-3 py-2.5">
+                      <span className="text-slate-400">{t.wallet.exchangeRate}</span>
+                      <span className="font-bold text-emerald-400 tabular-nums">1 USDT = ৳{bdtRate} BDT</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between px-3 py-2.5">
+                    <span className="text-slate-400 flex items-center space-x-1">
+                      <Clock className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{t.wallet.estimatedArrival}</span>
+                    </span>
+                    <span className="font-bold text-emerald-400">{activeNetwork.estimatedTime}</span>
+                  </div>
+                  <div className="flex items-center justify-between px-3 py-2.5">
+                    <span className="text-slate-400">{t.wallet.confirmationsFee}</span>
+                    <span className="font-medium text-slate-200">
+                      {activeNetwork.confirmations} · {activeNetwork.feeLabel}
+                    </span>
+                  </div>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={isSubmittingDeposit}
-                  className="w-full min-h-[48px] py-2.5 rounded-xl bg-[#F0B90B] hover:bg-[#FCD535] disabled:opacity-50 text-slate-950 text-xs font-black shadow-lg shadow-amber-500/15 transition-all flex items-center justify-center space-x-2"
+                {/* Instructions Notice */}
+                <div
+                  className={`rounded-xl p-3 text-[11px] space-y-1 border ${
+                    depositChannel === 'bd'
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                      : 'bg-[#F0B90B]/10 border-[#F0B90B]/30 text-amber-200'
+                  }`}
                 >
-                  <DepositMarketLogo network={activeNetwork} className="w-4 h-4 shrink-0" />
-                  <span>
-                    {isSubmittingDeposit
-                      ? 'Submitting...'
-                      : `Submit ${activeNetwork.shortLabel} Deposit`}
-                  </span>
-                </button>
-              </form>
-            </div>
-          )}
+                  <p
+                    className={`font-bold flex items-center space-x-1.5 ${
+                      depositChannel === 'bd' ? 'text-emerald-400' : 'text-[#F0B90B]'
+                    }`}
+                  >
+                    <DepositMarketLogo network={activeNetwork} className="w-4 h-4 shrink-0 rounded" />
+                    <span>
+                      {depositChannel === 'bd'
+                        ? tr(
+                            `${activeNetwork.shortLabel} Deposit Instructions:`,
+                            `${activeNetwork.shortLabel} ডিপোজিট নির্দেশিকা:`
+                          )
+                        : depositChannel === 'binance'
+                        ? tr('Binance Pay Instructions:', 'Binance Pay নির্দেশিকা:')
+                        : tr(
+                            `Important Notice (${activeNetwork.code}):`,
+                            `গুরুত্বপূর্ণ নির্দেশনা (${activeNetwork.code}):`
+                          )}
+                    </span>
+                  </p>
+                  {depositChannel === 'bd' ? (
+                    <>
+                      <p>
+                        {tr(
+                          '1. Copy the ',
+                          '১. উপরের '
+                        )}
+                        <strong className="text-white">{activeNetwork.shortLabel}</strong>
+                        {tr(
+                          ' number above and open your ',
+                          ' নম্বরটি কপি করুন এবং আপনার '
+                        )}
+                        <strong className="text-white">
+                          {activeNetwork.shortLabel} {tr('App', 'অ্যাপ')}
+                        </strong>
+                        {tr(
+                          ' to complete Send Money / Cash In.',
+                          ' থেকে Send Money / Cash In সম্পন্ন করুন।'
+                        )}
+                      </p>
+                      <p>
+                        {tr(
+                          '2. Send the exact BDT amount shown below (',
+                          '২. নিচে দেখানো সঠিক টাকা পাঠান ('
+                        )}
+                        <strong className="text-emerald-300 tabular-nums">$1 = ৳{bdtRate} BDT</strong>
+                        {tr('), minimum ', '), সর্বনিম্ন ')}
+                        <strong className="text-[#F0B90B] tabular-nums">
+                          ৳{(minDeposit * bdtRate).toLocaleString()} BDT
+                        </strong>
+                        .
+                      </p>
+                      <p>
+                        {tr('3. Copy the Transaction ID (', '৩. ট্রানজেকশন আইডি (')}
+                        <strong className="text-white">TrxID</strong>
+                        {tr(') and submit below.', ') কপি করে নিচে সাবমিট করুন।')}
+                      </p>
+                    </>
+                  ) : depositChannel === 'binance' ? (
+                    <>
+                      <p>
+                        {tr('1. Open your ', '১. আপনার ')}
+                        <strong className="text-white">Binance App</strong>
+                        {tr(', go to ', ' খুলে ')}
+                        <strong className="text-white">Pay → Send</strong>
+                        {tr(
+                          ', and enter the Binance Pay ID / UID or scan the QR code above.',
+                          ' এ গিয়ে উপরের Binance Pay ID / UID দিন অথবা QR কোড স্ক্যান করুন।'
+                        )}
+                      </p>
+                      <p>
+                        {tr('2. Send at least ', '২. সর্বনিম্ন ')}
+                        <strong className="text-[#F0B90B] tabular-nums">{minDeposit} USDT</strong>
+                        {tr(' with ', ' পাঠান ')}
+                        <strong className="text-emerald-400">
+                          {tr('0 transfer fee', '০ ট্রান্সফার ফি সহ')}
+                        </strong>
+                        .
+                      </p>
+                      <p>
+                        {tr('3. Copy the Binance ', '৩. Binance ')}
+                        <strong className="text-white">Order ID / Transaction ID</strong>
+                        {tr(
+                          ' and submit it below for instant credit.',
+                          ' কপি করে নিচে সাবমিট করুন।'
+                        )}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        {tr('1. Please send USDT only via the ', '১. শুধুমাত্র ')}
+                        <strong className="text-white">{activeNetwork.name}</strong>
+                        {tr(
+                          ' network. Sending through a wrong network will not be credited.',
+                          ' নেটওয়ার্কের মাধ্যমে USDT পাঠান। ভুল নেটওয়ার্কে পাঠালে ব্যালেন্স যোগ হবে না।'
+                        )}
+                      </p>
+                      <p>
+                        {tr('2. Minimum deposit is ', '২. সর্বনিম্ন ডিপোজিট ')}
+                        <strong className="text-[#F0B90B] tabular-nums">{minDeposit} USDT</strong>
+                        {tr(' and estimated arrival is ', ' এবং আনুমানিক সময় ')}
+                        <strong className="text-emerald-400">{activeNetwork.estimatedTime}</strong>.
+                      </p>
+                      <p>
+                        {tr(
+                          '3. After transferring, submit your TxHash / TxID and amount below.',
+                          '৩. পাঠানোর পর নিচে আপনার TxHash / TxID ও পরিমাণ সাবমিট করুন।'
+                        )}
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                {/* Submission Form */}
+                <form onSubmit={handleDepositSubmit} className="space-y-3 pt-1">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-bold text-slate-300">
+                        {t.wallet.depositAmountLabel} — {t.wallet.minimum} {minDeposit} USDT
+                      </label>
+                      {depositChannel === 'bd' && (
+                        <span className="text-[11px] font-black text-emerald-400 tabular-nums">
+                          {tr('Payable:', 'প্রদেয়:')} ৳{Math.max(0, Math.round((Number(depositAmount) || 0) * bdtRate)).toLocaleString()} BDT
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <DollarSign className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="number"
+                        min={minDeposit}
+                        step="0.01"
+                        value={depositAmount}
+                        onChange={(e) => setDepositAmount(e.target.value)}
+                        required
+                        placeholder={`${t.wallet.minimum} ${minDeposit} USDT`}
+                        className="w-full min-h-[44px] bg-[#0B0E11] border border-[#2B3139] rounded-xl pl-9 pr-3 py-2 text-xs text-white tabular-nums placeholder-slate-500 focus:outline-none focus:border-[#F0B90B]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                      {depositChannel === 'bd'
+                        ? `${activeNetwork.shortLabel} ${tr('Transaction ID (TrxID)', 'ট্রানজেকশন আইডি (TrxID)')}`
+                        : depositChannel === 'binance'
+                        ? tr('Binance Order ID / Internal Transaction ID', 'Binance অর্ডার আইডি / ট্রানজেকশন আইডি')
+                        : tr('Transaction ID / Hash (TxHash / TxID)', 'ট্রানজেকশন আইডি / হ্যাশ (TxHash / TxID)')}
+                    </label>
+                    <input
+                      type="text"
+                      value={txHash}
+                      onChange={(e) => setTxHash(e.target.value)}
+                      required
+                      placeholder={
+                        depositChannel === 'bd'
+                          ? `${activeNetwork.shortLabel} TrxID (e.g. BGD8A4X91Z)...`
+                          : depositChannel === 'binance'
+                          ? tr('Enter Binance Order ID / Internal TxID...', 'Binance অর্ডার আইডি / TxID লিখুন...')
+                          : activeNetwork.id === 'TRC20'
+                          ? 'TRC-20 TxID...'
+                          : activeNetwork.id === 'SOL'
+                          ? 'Solana Signature / TxID...'
+                          : 'e.g. 0x3a9b1c7849f283d8e901bca293847fec...'
+                      }
+                      className="w-full min-h-[44px] bg-[#0B0E11] border border-[#2B3139] rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-[#F0B90B]"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSubmittingDeposit}
+                    className={`w-full min-h-[48px] py-2.5 rounded-xl disabled:opacity-50 text-slate-950 text-xs font-black shadow-lg transition-all flex items-center justify-center space-x-2 ${
+                      depositChannel === 'bd'
+                        ? 'bg-emerald-500 hover:bg-emerald-400 shadow-emerald-500/20'
+                        : 'bg-[#F0B90B] hover:bg-[#FCD535] shadow-amber-500/15'
+                    }`}
+                  >
+                    <DepositMarketLogo network={activeNetwork} className="w-4 h-4 shrink-0 rounded" />
+                    <span>
+                      {isSubmittingDeposit
+                        ? tr('Submitting...', 'জমা হচ্ছে...')
+                        : depositChannel === 'bd'
+                        ? tr(
+                            `Submit ${activeNetwork.shortLabel} Deposit (৳${Math.max(0, Math.round((Number(depositAmount) || 0) * bdtRate)).toLocaleString()})`,
+                            `${activeNetwork.shortLabel} ডিপোজিট জমা দিন (৳${Math.max(0, Math.round((Number(depositAmount) || 0) * bdtRate)).toLocaleString()})`
+                          )
+                        : depositChannel === 'binance'
+                        ? tr('Submit Binance Deposit', 'Binance ডিপোজিট জমা দিন')
+                        : tr(`Submit ${activeNetwork.shortLabel} Deposit`, `${activeNetwork.shortLabel} ডিপোজিট জমা দিন`)}
+                    </span>
+                  </button>
+                </form>
+              </>
+            )}
+          </div>
 
           {/* User's Deposit Requests Status */}
           <div className="space-y-2">
             <h4 className="text-xs font-bold text-slate-300 px-1">
-              Your Deposit History
+              {t.wallet.depositHistoryTitle}
             </h4>
             {userDeposits.length > 0 ? (
               <div className="space-y-2">
@@ -683,14 +1294,14 @@ export const MobileWallet: React.FC = () => {
               </div>
             ) : (
               <div className="text-center py-6 bg-slate-900/40 rounded-xl border border-slate-800 text-xs text-slate-500">
-                No deposits submitted yet.
+                {t.wallet.noDepositsYet}
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* BINANCE-STYLE CHOOSE MARKET / NETWORK BOTTOM SHEET / MODAL */}
+      {/* BINANCE-STYLE CHOOSE / CHANGE NETWORK BOTTOM SHEET / MODAL */}
       {isNetworkSheetOpen && activeNetwork && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center pt-safe px-safe sm:p-4"
@@ -703,11 +1314,17 @@ export const MobileWallet: React.FC = () => {
             <div className="w-10 h-1 bg-slate-600 rounded-full mx-auto mb-1 sm:hidden" />
             <div className="flex items-center justify-between pb-2 border-b border-[#2B3139]">
               <div className="flex items-center space-x-2.5">
-                <UsdtLogo className="w-6 h-6" />
+                {depositChannel === 'binance' ? (
+                  <DepositMarketLogo logoKey="binance" className="w-6 h-6" />
+                ) : (
+                  <UsdtLogo className="w-6 h-6" />
+                )}
                 <div>
-                  <h3 className="text-sm font-black text-white">Choose Deposit Market</h3>
+                  <h3 className="text-sm font-black text-white">
+                    {depositChannel === 'binance' ? t.wallet.selectBinanceChannel : t.wallet.chooseChangeNetwork}
+                  </h3>
                   <p className="text-[10px] text-slate-400">
-                    Select your preferred market and network for depositing
+                    {t.wallet.tapToSwitchNetwork}
                   </p>
                 </div>
               </div>
@@ -715,7 +1332,7 @@ export const MobileWallet: React.FC = () => {
                 type="button"
                 onClick={() => setIsNetworkSheetOpen(false)}
                 className="min-w-[40px] min-h-[40px] rounded-xl bg-[#2B3139]/60 hover:bg-[#2B3139] text-slate-300 flex items-center justify-center"
-                aria-label="Close market selector"
+                aria-label="Close network selector"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -724,12 +1341,12 @@ export const MobileWallet: React.FC = () => {
             <div className="bg-[#0B0E11] border border-[#2B3139] rounded-xl p-2.5 text-[11px] text-slate-300 flex items-start space-x-2">
               <Info className="w-4 h-4 text-[#F0B90B] shrink-0 mt-0.5" />
               <span>
-                Make sure your sending wallet or market matches the exact market and network selected here.
+                {t.wallet.networkMatchTip}
               </span>
             </div>
 
             <div className="space-y-2">
-              {availableNetworks.map((net) => {
+              {(depositChannel === 'binance' ? binanceNetworks : usdtNetworks).map((net) => {
                 const isSelected = net.id === activeNetwork.id;
                 return (
                   <button
@@ -784,145 +1401,311 @@ export const MobileWallet: React.FC = () => {
         </div>
       )}
 
-      {/* 4. WITHDRAW TAB */}
+      {/* 4. BANGLADESHI BDT WITHDRAWAL TAB (bKash, Nagad, Rocket, Upay) */}
       {activeTab === 'withdraw' && (
         <div className="space-y-4">
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5 shadow-lg">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
-                  Withdraw USDT (BEP-20)
-                </h3>
-                <span className="text-[10px] text-emerald-400">Direct BSC Settlement</span>
+          {!withdrawalsEnabled || !activeWithdrawalMethod ? (
+            <div className="rounded-2xl bg-[#181A20] border border-[#2B3139] p-6 text-center space-y-2.5 shadow-xl">
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center mx-auto text-rose-400">
+                <AlertTriangle className="w-6 h-6" />
               </div>
-              <span className="text-[10px] bg-emerald-500/20 text-emerald-400 font-bold px-2 py-0.5 rounded-full border border-emerald-500/30">
-                Minimum: ${minWithdrawal} USDT
-              </span>
+              <h3 className="text-sm font-black text-white">
+                {!withdrawalsEnabled
+                  ? t.wallet.withdrawPaused
+                  : t.wallet.withdrawMethodsDisabled}
+              </h3>
+              <p className="text-xs text-slate-400">
+                {t.wallet.withdrawDisabledDesc}
+              </p>
             </div>
-
-            {/* Balance check */}
-            <div className="rounded-xl bg-slate-950 p-3 border border-slate-800 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] text-slate-400 block font-medium">Available to Withdraw</span>
-                <span className="text-base font-black text-amber-400">
-                  ${currentUser ? currentUser.balance.toFixed(2) : '0.00'} USDT
+          ) : (
+            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5 shadow-lg">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center space-x-2.5 min-w-0">
+                  <PaymentMethodSvg
+                    method={resolveBdBadgeMethod(activeWithdrawalMethod.logoKey || activeWithdrawalMethod.id)}
+                    className="w-8 h-8 rounded-lg shrink-0 shadow-sm"
+                  />
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-black text-white uppercase tracking-wider truncate">
+                      {tr(`Withdraw BDT (${activeWithdrawalMethod.name})`, `টাকা উত্তোলন (${activeWithdrawalMethod.name})`)}
+                    </h3>
+                    <span className="text-[10px] text-emerald-400 font-semibold block">
+                      {tr('Bangladeshi Mobile Banking', 'বাংলাদেশি মোবাইল ব্যাংকিং')} · {activeWithdrawalMethod.estimatedTime}
+                    </span>
+                  </div>
+                </div>
+                <span className="text-[10px] bg-emerald-500/20 text-emerald-400 font-bold px-2.5 py-1 rounded-full border border-emerald-500/30 tabular-nums shrink-0">
+                  {t.wallet.minimum}: ৳{minWithdrawalBdt}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setWithdrawAmount(currentUser ? currentUser.balance.toString() : '0')}
-                className="text-[11px] font-bold text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 rounded-lg border border-amber-500/30 transition-colors"
-              >
-                Max Amount
-              </button>
-            </div>
 
-            <form onSubmit={handleWithdrawSubmit} className="space-y-3">
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">
-                  Recipient USDT BEP-20 Address
-                </label>
-                <input
-                  type="text"
-                  value={withdrawAddress}
-                  onChange={(e) => setWithdrawAddress(e.target.value)}
-                  required
-                  placeholder="0x... (BNB Smart Chain BEP-20)"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                />
+              {/* Balance & Exchange Rate Card */}
+              <div className="rounded-xl bg-slate-950 p-3 border border-slate-800 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] text-slate-400 block font-medium">
+                    {t.wallet.availableBalance} (1 USDT = ৳{bdtRate} BDT)
+                  </span>
+                  <div className="flex items-baseline space-x-2 mt-0.5">
+                    <span className="text-base font-black text-emerald-400 tabular-nums">
+                      ৳{maxBdtAvailable.toLocaleString()} BDT
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-400 tabular-nums">
+                      (${currentUser ? currentUser.balance.toFixed(2) : '0.00'})
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWithdrawAmount(String(maxBdtAvailable))}
+                  className="text-[11px] font-bold text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1.5 rounded-lg border border-amber-500/30 transition-colors shrink-0"
+                >
+                  {t.wallet.maxBdt}
+                </button>
               </div>
 
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">
-                  Withdrawal Amount (USDT)
+              {/* Bangladeshi Payment Method Selector */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-300 block">
+                  {t.wallet.selectPayoutMethod}
                 </label>
-                <div className="relative">
-                  <DollarSign className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <div className="grid grid-cols-2 gap-2">
+                  {availableWithdrawalMethods.map((method) => {
+                    const isSelected = method.id === activeWithdrawalMethod.id;
+                    return (
+                      <button
+                        key={method.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedWithdrawMethodId(method.id);
+                          const currentVal = Number(withdrawAmount);
+                          if (!isNaN(currentVal) && currentVal < method.minWithdrawal) {
+                            setWithdrawAmount(String(method.minWithdrawal));
+                          }
+                        }}
+                        className={`p-2.5 rounded-xl border text-left transition-all flex items-center space-x-2.5 ${
+                          isSelected
+                            ? 'bg-emerald-500/15 border-emerald-500 shadow-md shadow-emerald-500/10'
+                            : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <PaymentMethodSvg
+                          method={resolveBdBadgeMethod(method.logoKey || method.id)}
+                          className="w-8 h-8 rounded-lg shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-black text-white truncate">
+                              {method.name}
+                            </span>
+                            {isSelected && (
+                              <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 stroke-[3]" />
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-400 tabular-nums truncate">
+                            Min ৳{method.minWithdrawal} · {t.wallet.charge} {method.feePercent}%
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <form onSubmit={handleWithdrawSubmit} className="space-y-3">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-300 block mb-1">
+                    {activeWithdrawalMethod.accountLabel || `${activeWithdrawalMethod.name} Number`}
+                  </label>
                   <input
-                    type="number"
-                    min={minWithdrawal}
-                    max={currentUser?.balance || 10000}
-                    step="0.01"
-                    value={withdrawAmount}
-                    onChange={(e) => setWithdrawAmount(e.target.value)}
+                    type="tel"
+                    inputMode="tel"
+                    value={withdrawAddress}
+                    onChange={(e) => setWithdrawAddress(e.target.value)}
                     required
-                    placeholder={`Min ${minWithdrawal}`}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    placeholder={activeWithdrawalMethod.accountPlaceholder || '01XXXXXXXXX'}
+                    className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
-              </div>
 
-              {/* Fee & Calculation Summary */}
-              <div className="bg-slate-950 rounded-xl p-2.5 border border-slate-800 space-y-1 text-xs">
-                <div className="flex justify-between text-slate-400">
-                  <span>Network Gas & Security Fee ({feePercent}%):</span>
-                  <span>${calculatedFee.toFixed(2)} USDT</span>
-                </div>
-                <div className="flex justify-between font-bold text-white pt-1 border-t border-slate-800/80">
-                  <span>You Will Receive:</span>
-                  <span className="text-emerald-400 font-extrabold">${finalReceive.toFixed(2)} USDT</span>
-                </div>
-              </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-bold text-slate-300">
+                      {t.wallet.amountBdtLabel} — {t.wallet.minimum} ৳{minWithdrawalBdt}
+                    </label>
+                    <span className="text-[10px] font-semibold text-amber-400 tabular-nums">
+                      {t.wallet.charge}: {feePercent}%
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-black text-emerald-400 select-none">
+                      ৳
+                    </span>
+                    <input
+                      type="number"
+                      min={minWithdrawalBdt}
+                      max={Math.max(minWithdrawalBdt, maxBdtAvailable)}
+                      step="1"
+                      value={withdrawAmount}
+                      onChange={(e) => setWithdrawAmount(e.target.value)}
+                      required
+                      placeholder={`${t.wallet.minimum} ৳${minWithdrawalBdt}`}
+                      className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-14 py-2 text-xs font-bold text-white placeholder-slate-500 tabular-nums focus:outline-none focus:border-emerald-500"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-extrabold text-slate-400">
+                      BDT
+                    </span>
+                  </div>
 
-              <button
-                type="submit"
-                disabled={isSubmittingWithdraw || !currentUser || currentUser.balance < minWithdrawal}
-                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 disabled:opacity-50 text-slate-950 text-xs font-black shadow-lg shadow-emerald-500/20 transition-all flex items-center justify-center space-x-1.5"
-              >
-                <span>{isSubmittingWithdraw ? 'Processing...' : 'Submit Withdrawal Request'}</span>
-              </button>
-            </form>
-          </div>
+                  {/* Quick BDT Presets */}
+                  <div className="grid grid-cols-4 gap-1.5 mt-2">
+                    {[100, 300, 500, 1000].map((presetBdt) => {
+                      const effectiveVal = Math.max(minWithdrawalBdt, presetBdt);
+                      return (
+                        <button
+                          key={presetBdt}
+                          type="button"
+                          onClick={() => setWithdrawAmount(String(effectiveVal))}
+                          className={`py-1.5 rounded-lg text-[11px] font-bold border tabular-nums transition-colors ${
+                            Number(withdrawAmount) === effectiveVal
+                              ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                              : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          ৳{effectiveVal}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Live Transaction Charge & Net BDT Payout Breakdown */}
+                <div className="bg-slate-950 rounded-xl p-3 border border-slate-800 space-y-1.5 text-xs">
+                  <div className="flex justify-between text-slate-300">
+                    <span>{t.wallet.withdrawalAmount}</span>
+                    <span className="font-bold tabular-nums">৳{numWithdrawBdt.toFixed(2)} BDT</span>
+                  </div>
+                  <div className="flex justify-between text-amber-400">
+                    <span>{t.wallet.transactionCharge} ({feePercent}%):</span>
+                    <span className="font-bold tabular-nums">-৳{calculatedFeeBdt.toFixed(2)} BDT</span>
+                  </div>
+                  <div className="flex justify-between text-slate-400 text-[11px]">
+                    <span>{t.wallet.walletDeduction} ($1 = ৳{bdtRate}):</span>
+                    <span className="tabular-nums">-${requiredUsdtCost.toFixed(2)} USDT</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-white pt-1.5 border-t border-slate-800/80">
+                    <span>{t.wallet.netPayout} ({activeWithdrawalMethod.name}):</span>
+                    <span className="text-emerald-400 text-sm font-black tabular-nums">
+                      ৳{finalReceiveBdt.toFixed(2)} BDT
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={
+                    isSubmittingWithdraw ||
+                    !currentUser ||
+                    maxBdtAvailable < minWithdrawalBdt ||
+                    numWithdrawBdt < minWithdrawalBdt ||
+                    currentUser.balance < requiredUsdtCost
+                  }
+                  className="w-full min-h-[48px] py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 disabled:opacity-50 text-slate-950 text-xs font-black shadow-lg shadow-emerald-500/20 transition-all flex items-center justify-center space-x-1.5"
+                >
+                  <ArrowUpFromLine className="w-4 h-4" />
+                  <span>
+                    {isSubmittingWithdraw
+                      ? t.wallet.submittingRequest
+                      : tr(
+                          `Withdraw ৳${finalReceiveBdt.toFixed(0)} BDT (${activeWithdrawalMethod.name})`,
+                          `৳${finalReceiveBdt.toFixed(0)} টাকা উত্তোলন করুন (${activeWithdrawalMethod.name})`
+                        )}
+                  </span>
+                </button>
+              </form>
+            </div>
+          )}
 
           {/* User's Withdrawal Requests Status */}
           <div className="space-y-2">
             <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider px-1">
-              Your Withdrawal Submissions
+              {t.wallet.yourWithdrawalsTitle}
             </h4>
             {userWithdrawals.length > 0 ? (
               <div className="space-y-2">
-                {userWithdrawals.map((wth) => (
-                  <div
-                    key={wth.id}
-                    className="rounded-xl bg-slate-900 border border-slate-800 p-3 space-y-1.5 text-xs shadow-md"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-extrabold text-white text-sm">
-                        -${wth.amount.toFixed(2)} USDT
-                      </span>
-                      <span
-                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                          wth.status === 'approved'
-                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                            : wth.status === 'pending'
-                            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                            : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                        }`}
-                      >
-                        {wth.status.toUpperCase()}
-                      </span>
-                    </div>
-
-                    <div className="text-[10px] font-mono text-slate-400 truncate">
-                      To: {wth.toAddress}
-                    </div>
-
-                    {wth.txHash && (
-                      <div className="text-[10px] font-mono text-emerald-400 truncate">
-                        TxID: {wth.txHash}
+                {userWithdrawals.map((wth) => {
+                  const isBdt = wth.currency === 'BDT' || typeof wth.amountBdt === 'number';
+                  return (
+                    <div
+                      key={wth.id}
+                      className="rounded-xl bg-slate-900 border border-slate-800 p-3 space-y-1.5 text-xs shadow-md"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center space-x-2 min-w-0">
+                          <PaymentMethodSvg
+                            method={resolveBdBadgeMethod(wth.methodId || wth.network)}
+                            className="w-6 h-6 rounded-md shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <span className="font-extrabold text-white text-sm tabular-nums">
+                              {isBdt
+                                ? `৳${Number(wth.amountBdt ?? 0).toFixed(0)} BDT`
+                                : `-$${wth.amount.toFixed(2)} USDT`}
+                            </span>
+                            <span className="text-[10px] font-bold text-slate-300 ml-1.5">
+                              · {wth.network}
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+                            wth.status === 'approved'
+                              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                              : wth.status === 'pending'
+                              ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                              : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                          }`}
+                        >
+                          {wth.status.toUpperCase()}
+                        </span>
                       </div>
-                    )}
 
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-800/80">
-                      <span>{new Date(wth.createdAt).toLocaleString()}</span>
-                      <span>Fee: ${wth.fee.toFixed(2)} USDT</span>
+                      <div className="text-[10px] font-mono text-slate-300 truncate">
+                        {wth.network} No: {wth.toAddress}
+                      </div>
+
+                      {isBdt && (
+                        <div className="flex items-center justify-between text-[10px] text-slate-400">
+                          <span>
+                            {t.wallet.netPayout}:{' '}
+                            <strong className="text-emerald-400 tabular-nums">
+                              ৳{Number(wth.finalAmountBdt ?? 0).toFixed(2)} BDT
+                            </strong>
+                          </span>
+                          <span className="tabular-nums text-amber-400">
+                            {t.wallet.charge} ({Number(wth.feePercent ?? 2).toFixed(1)}%): ৳
+                            {Number(wth.feeBdt ?? 0).toFixed(2)} BDT
+                          </span>
+                        </div>
+                      )}
+
+                      {wth.txHash && (
+                        <div className="text-[10px] font-mono text-emerald-400 truncate">
+                          TrxID: {wth.txHash}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-800/80">
+                        <span>{new Date(wth.createdAt).toLocaleString()}</span>
+                        <span className="tabular-nums">-${wth.amount.toFixed(2)} USDT</span>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="text-center py-6 bg-slate-900/40 rounded-xl border border-slate-800 text-xs text-slate-500">
-                No withdrawals requested yet.
+                {t.wallet.noWithdrawalsYet}
               </div>
             )}
           </div>
@@ -941,11 +1724,11 @@ export const MobileWallet: React.FC = () => {
                 </div>
                 <div>
                   <div className="flex items-center space-x-1.5">
-                    <h3 className="text-sm font-black text-white">Verified Agents</h3>
+                    <h3 className="text-sm font-black text-white">{t.wallet.verifiedAgentsTitle}</h3>
                     <VerifiedBadge size="sm" variant="colorful" />
                   </div>
                   <p className="text-[11px] text-slate-400">
-                    Official admin-verified users for P2P &amp; deposit assistance
+                    {t.wallet.verifiedAgentsSubtitle}
                   </p>
                 </div>
               </div>
@@ -970,7 +1753,7 @@ export const MobileWallet: React.FC = () => {
                   type="text"
                   value={agentQuery}
                   onChange={(e) => setAgentQuery(e.target.value)}
-                  placeholder="Search by agent name or User ID..."
+                  placeholder={t.wallet.searchAgentsPlaceholder}
                   className="w-full min-h-[40px] bg-[#0B0E11] border border-[#2B3139] rounded-xl pl-8 pr-8 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
                 />
                 {agentQuery && (
@@ -985,7 +1768,7 @@ export const MobileWallet: React.FC = () => {
                 )}
               </div>
               <div className="px-2.5 py-2 rounded-xl bg-sky-500/10 border border-sky-500/30 text-[11px] font-bold text-sky-300 tabular-nums shrink-0">
-                {verifiedAgents.length} Verified
+                {verifiedAgents.length} {t.wallet.verifiedCountLabel}
               </div>
             </div>
           </div>
@@ -1011,7 +1794,7 @@ export const MobileWallet: React.FC = () => {
                           />
                           <span
                             className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-[#181A20]"
-                            title="Active Verified Agent"
+                            title={tr('Active Verified Agent', 'সক্রিয় ভেরিফাইড এজেন্ট')}
                           />
                         </div>
 
@@ -1034,7 +1817,7 @@ export const MobileWallet: React.FC = () => {
                               type="button"
                               onClick={() => handleCopyAgentId(agent.id)}
                               className="inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-md bg-[#0B0E11] border border-[#2B3139] hover:border-sky-500/50 text-[10px] font-mono font-bold text-slate-300 transition-colors"
-                              title="Copy Agent User ID"
+                              title={tr('Copy Agent User ID', 'এজেন্ট আইডি কপি করুন')}
                             >
                               <span>ID: {agent.id}</span>
                               {copiedAgentId === agent.id ? (
@@ -1044,7 +1827,7 @@ export const MobileWallet: React.FC = () => {
                               )}
                             </button>
                             <span className="text-[10px] font-semibold text-emerald-400">
-                              Admin Verified
+                              {t.wallet.adminVerified}
                             </span>
                           </div>
                         </div>
@@ -1054,7 +1837,7 @@ export const MobileWallet: React.FC = () => {
                     {/* Payment Methods */}
                     <div className="pt-2.5 border-t border-[#2B3139] space-y-1.5">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                        Accepted Payment Methods
+                        {t.wallet.acceptedPaymentMethods}
                       </span>
                       {agent.paymentBadges.length > 0 ? (
                         <div className="flex flex-wrap gap-1.5">
@@ -1064,7 +1847,7 @@ export const MobileWallet: React.FC = () => {
                         </div>
                       ) : (
                         <p className="text-[11px] text-slate-500">
-                          No payment badges configured yet.
+                          {tr('No payment badges configured yet.', 'কোনো পেমেন্ট মাধ্যম যুক্ত করা হয়নি।')}
                         </p>
                       )}
                     </div>
@@ -1072,7 +1855,7 @@ export const MobileWallet: React.FC = () => {
                     {/* Contact Buttons (WhatsApp / Telegram) */}
                     <div className="pt-2.5 border-t border-[#2B3139] space-y-1.5">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                        Direct Agent Contact
+                        {tr('Direct Agent Contact', 'সরাসরি এজেন্ট যোগাযোগ')}
                       </span>
                       {hasContacts ? (
                         <div className="flex flex-wrap gap-2">
@@ -1085,7 +1868,7 @@ export const MobileWallet: React.FC = () => {
                         </div>
                       ) : (
                         <p className="text-[11px] text-slate-500">
-                          Contact handle not added by agent yet.
+                          {tr('Contact handle not added by agent yet.', 'এজেন্ট এখনো যোগাযোগের তথ্য দেননি।')}
                         </p>
                       )}
                     </div>
@@ -1099,12 +1882,20 @@ export const MobileWallet: React.FC = () => {
                 <UserCheck className="w-5 h-5" />
               </div>
               <h4 className="text-xs font-black text-white">
-                {agentQuery ? 'No matching verified agents found' : 'No verified agents available yet'}
+                {agentQuery
+                  ? tr('No matching verified agents found', 'মিল পাওয়া কোনো ভেরিফাইড এজেন্ট নেই')
+                  : tr('No verified agents available yet', 'এখনো কোনো ভেরিফাইড এজেন্ট নেই')}
               </h4>
               <p className="text-[11px] text-slate-400 max-w-[260px] mx-auto">
                 {agentQuery
-                  ? 'Try clearing your search or entering another agent name or User ID.'
-                  : 'Accounts verified by an Admin will appear automatically in this directory.'}
+                  ? tr(
+                      'Try clearing your search or entering another agent name or User ID.',
+                      'সার্চ মুছে দেখুন অথবা অন্য এজেন্টের নাম বা ইউজার আইডি লিখুন।'
+                    )
+                  : tr(
+                      'Accounts verified by an Admin will appear automatically in this directory.',
+                      'অ্যাডমিন দ্বারা ভেরিফাই করা অ্যাকাউন্টগুলো স্বয়ংক্রিয়ভাবে এখানে দেখা যাবে।'
+                    )}
               </p>
             </div>
           )}

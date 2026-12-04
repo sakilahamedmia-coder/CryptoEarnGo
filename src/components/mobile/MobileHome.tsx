@@ -28,7 +28,9 @@ export const MobileHome: React.FC = () => {
     banners,
     videoBanners,
     settings,
-    publicFeed
+    publicFeed,
+    t,
+    tr
   } = useApp();
 
   const [activeBannerIdx, setActiveBannerIdx] = useState(0);
@@ -45,11 +47,11 @@ export const MobileHome: React.FC = () => {
     e.preventDefault();
     const cleaned = searchUserId.trim();
     if (!cleaned) {
-      setSearchError('Please enter a User ID (e.g. CEG-882941).');
+      setSearchError(tr('Please enter a User ID (e.g. CEG-882941).', 'অনুগ্রহ করে একটি ইউজার আইডি লিখুন (যেমন: CEG-882941)।'));
       return;
     }
     if (cleaned.includes('@')) {
-      setSearchError('Search is strictly by User ID only (email addresses are not allowed).');
+      setSearchError(tr('Search is strictly by User ID only (email addresses are not allowed).', 'শুধুমাত্র ইউজার আইডি দিয়েই সার্চ করা যাবে (ইমেইল নয়)।'));
       return;
     }
 
@@ -59,13 +61,13 @@ export const MobileHome: React.FC = () => {
       const res = await apiFetch(`/api/users/search?userId=${encodeURIComponent(cleaned)}`);
       const data = await res.json();
       if (!res.ok) {
-        setSearchError(data?.error || 'No profile found for this User ID.');
+        setSearchError(data?.error || tr('No profile found for this User ID.', 'এই ইউজার আইডির কোনো প্রোফাইল পাওয়া যায়নি।'));
         setSearchedProfile(null);
       } else if (data?.profile) {
         setSearchedProfile(data.profile);
       }
     } catch {
-      setSearchError('Could not connect to server. Please try again.');
+      setSearchError(tr('Could not connect to server. Please try again.', 'সার্ভারের সাথে সংযোগ করা যায়নি। আবার চেষ্টা করুন।'));
     } finally {
       setIsSearchingUser(false);
     }
@@ -117,9 +119,9 @@ export const MobileHome: React.FC = () => {
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold text-slate-200 flex items-center space-x-1.5">
             <Search className="w-3.5 h-3.5 text-amber-400" />
-            <span>User ID Search</span>
+            <span>{t.home.userIdSearch}</span>
           </span>
-          <span className="text-[10px] font-mono text-slate-400">Example: CEG-882941</span>
+          <span className="text-[10px] font-mono text-slate-400">{t.home.exampleId}</span>
         </div>
 
         <form onSubmit={handleUserIdSearch} className="flex items-center gap-2">
@@ -131,8 +133,8 @@ export const MobileHome: React.FC = () => {
                 setSearchUserId(e.target.value);
                 if (searchError) setSearchError(null);
               }}
-              placeholder="Enter User ID only..."
-              aria-label="Search by User ID"
+              placeholder={t.home.enterUserIdPlaceholder}
+              aria-label={t.home.userIdSearch}
               className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl pl-3 pr-9 py-2 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
             />
             {searchUserId && (
@@ -159,7 +161,7 @@ export const MobileHome: React.FC = () => {
             ) : (
               <Search className="w-4 h-4" />
             )}
-            <span>Search</span>
+            <span>{t.home.search}</span>
           </button>
         </form>
 
@@ -221,10 +223,10 @@ export const MobileHome: React.FC = () => {
             <div className="flex items-center space-x-1.5">
               <Play className="w-4 h-4 text-amber-400 fill-amber-400" />
               <h2 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
-                Video Guides & Explanations
+                {t.home.videoGuides}
               </h2>
             </div>
-            <span className="text-[10px] text-slate-400">Streamed from Cloud</span>
+            <span className="text-[10px] text-slate-400">{t.home.streamedFromCloud}</span>
           </div>
 
           <div className="flex space-x-3 overflow-x-auto pb-2 scrollbar-none snap-x">
@@ -275,15 +277,15 @@ export const MobileHome: React.FC = () => {
               <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
             </span>
             <h2 className="text-xs font-extrabold text-white tracking-tight flex items-center space-x-1.5">
-              <span>Live Deposits & Withdrawals</span>
+              <span>{t.home.liveDepositsWithdrawals}</span>
               <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-bold uppercase">
-                Live Success
+                {t.home.liveSuccess}
               </span>
             </h2>
           </div>
           <div className="flex items-center space-x-1 text-[10px] text-slate-400">
             <Activity className="w-3 h-3 text-emerald-400" />
-            <span>BEP-20 Verified</span>
+            <span>{t.home.bep20Verified}</span>
           </div>
         </div>
 
@@ -303,7 +305,7 @@ export const MobileHome: React.FC = () => {
                     : 'bg-amber-500/20 text-amber-300'
                 }`}
               >
-                {currentHighlight.type === 'deposit' ? 'Deposit Success' : 'Withdrawal Success'}
+                {currentHighlight.type === 'deposit' ? t.home.depositSuccess : t.home.withdrawalSuccess}
               </span>
             </div>
             <span className="font-black text-emerald-400 shrink-0 ml-2">
@@ -315,7 +317,7 @@ export const MobileHome: React.FC = () => {
         {/* Continuous Vertical Auto-Scrolling Stream */}
         {loopingFeed.length === 0 ? (
           <div className="py-6 text-center text-xs text-slate-500">
-            No approved deposit or withdrawal records found yet.
+            {t.home.noLiveFeed}
           </div>
         ) : (
           <div className="relative h-52 overflow-hidden bg-slate-950/40">
@@ -368,7 +370,7 @@ export const MobileHome: React.FC = () => {
                               isDeposit ? 'text-emerald-400' : 'text-amber-400'
                             }`}
                           >
-                            {isDeposit ? 'Deposit' : 'Withdrawal'}
+                            {isDeposit ? t.home.deposit : t.home.withdrawal}
                           </span>
                           <span>•</span>
                           <span>{item.network}</span>
@@ -384,7 +386,7 @@ export const MobileHome: React.FC = () => {
                       </div>
                       <span className="inline-flex items-center space-x-1 text-[9px] font-bold text-emerald-400 bg-emerald-500/15 px-1.5 py-0.2 rounded-full border border-emerald-500/30 mt-0.5">
                         <CheckCircle2 className="w-2.5 h-2.5" />
-                        <span>Success</span>
+                        <span>{t.home.success}</span>
                       </span>
                     </div>
                   </div>
@@ -436,7 +438,7 @@ export const MobileHome: React.FC = () => {
             <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/70 flex items-center justify-between shrink-0">
               <div className="flex items-center space-x-2">
                 <Search className="w-4 h-4 text-amber-400" />
-                <h3 className="text-sm font-extrabold text-white">User Profile View</h3>
+                <h3 className="text-sm font-extrabold text-white">{t.home.userProfileView}</h3>
               </div>
               <button
                 type="button"

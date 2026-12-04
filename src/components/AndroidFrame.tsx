@@ -17,7 +17,6 @@ import { AdminDashboard } from './admin/AdminDashboard';
 import {
   Home,
   ShoppingBag,
-  Share2,
   Wallet,
   User,
   Wifi,
@@ -35,17 +34,19 @@ export const AndroidFrame: React.FC = () => {
     isProfileAdminOpen,
     setIsProfileAdminOpen,
     currentUser,
+    isAuthChecking,
     deviceFrame,
     setDeviceFrame,
     settings,
     userNotifications,
     refreshAllData,
-    addToast
+    addToast,
+    t
   } = useApp();
 
   const handlePullRefresh = async () => {
     await refreshAllData();
-    addToast('Latest data refreshed successfully!', 'success');
+    addToast(t.nav.refreshedToast, 'success');
   };
 
   const hasUnreadWalletPush = userNotifications.some(
@@ -65,8 +66,10 @@ export const AndroidFrame: React.FC = () => {
   }, []);
 
   const isNativeApp = Capacitor.isNativePlatform();
+  const isAuthenticated = Boolean(currentUser);
   const isBannedOrSuspended = currentUser && (currentUser.status === 'banned' || currentUser.status === 'suspended');
-  const showMobileHeader = !isBannedOrSuspended && !(isProfileAdminOpen && activeMobileTab === 'profile');
+  const showMobileHeader =
+    isAuthenticated && !isBannedOrSuspended && !(isProfileAdminOpen && activeMobileTab === 'profile');
 
   const renderActiveScreen = () => {
     if (isBannedOrSuspended) {
@@ -162,98 +165,109 @@ export const AndroidFrame: React.FC = () => {
         {/* OFFLINE MODE INDICATOR */}
         <OfflineIndicator />
 
-        {/* REAL-TIME HEADS-UP PUSH NOTIFICATION BANNER */}
-        {!isBannedOrSuspended && <PushNotificationBanner />}
-
-        {/* APP HEADER */}
-        {showMobileHeader && <MobileHeader />}
-
-        {/* SCROLLABLE SCREEN CONTENT WITH ANDROID PULL-TO-REFRESH */}
-        <PullToRefresh
-          onRefresh={handlePullRefresh}
-          className="flex-1 overflow-y-auto bg-slate-950 text-slate-100 scrollbar-thin scrollbar-thumb-slate-800"
-        >
-          {renderActiveScreen()}
-        </PullToRefresh>
-
-        {/* BOTTOM ANDROID TAB NAVIGATION (5 Tabs) */}
-        {!isBannedOrSuspended ? (
-          <nav className="shrink-0 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-2 pt-1.5 pb-[max(0.375rem,var(--app-inset-bottom))] flex items-center justify-around z-30 shadow-lg">
-            {/* Home */}
-            <button
-              onClick={() => setActiveMobileTab('home')}
-              className={`flex flex-col items-center py-1 px-2 rounded-xl transition-all ${
-                activeMobileTab === 'home'
-                  ? 'text-amber-400 font-bold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Home className="w-5 h-5 mb-0.5" />
-              <span className="text-[10px]">Home</span>
-            </button>
-
-            {/* Products */}
-            <button
-              onClick={() => setActiveMobileTab('products')}
-              className={`flex flex-col items-center py-1 px-1.5 rounded-xl transition-all ${
-                activeMobileTab === 'products'
-                  ? 'text-amber-400 font-bold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <ShoppingBag className="w-5 h-5 mb-0.5" />
-              <span className="text-[10px]">Products</span>
-            </button>
-
-            {/* Referral */}
-            <button
-              onClick={() => setActiveMobileTab('referrals')}
-              className={`flex flex-col items-center py-1 px-1.5 rounded-xl transition-all ${
-                activeMobileTab === 'referrals'
-                  ? 'text-amber-400 font-bold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Share2 className="w-5 h-5 mb-0.5" />
-              <span className="text-[10px]">Referral</span>
-            </button>
-
-            {/* Wallet */}
-            <button
-              onClick={() => setActiveMobileTab('wallet')}
-              className={`relative flex flex-col items-center py-1 px-2 rounded-xl transition-all ${
-                activeMobileTab === 'wallet'
-                  ? 'text-amber-400 font-bold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {hasUnreadWalletPush && (
-                <span className="absolute top-0.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-slate-900" />
-              )}
-              <Wallet className="w-5 h-5 mb-0.5" />
-              <span className="text-[10px]">Wallet</span>
-            </button>
-
-            {/* Profile */}
-            <button
-              onClick={() => {
-                setActiveMobileTab('profile');
-                if (activeMobileTab === 'profile' && isProfileAdminOpen) {
-                  setIsProfileAdminOpen(false);
-                }
-              }}
-              className={`flex flex-col items-center py-1 px-2 rounded-xl transition-all ${
-                activeMobileTab === 'profile'
-                  ? 'text-amber-400 font-bold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <User className="w-5 h-5 mb-0.5" />
-              <span className="text-[10px]">Profile</span>
-            </button>
-          </nav>
+        {!isAuthenticated ? (
+          isAuthChecking ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 bg-slate-950 text-center space-y-4">
+              <img
+                src="/assets/aistudio/file_00000000b1a881fa9f8249d48e315dcc_d0d81d28.png"
+                alt="Crypto Earn Go"
+                className="w-16 h-16 rounded-2xl object-cover border border-amber-500/40 shadow-lg shadow-amber-500/20"
+              />
+              <div className="space-y-1">
+                <h2 className="text-base font-black text-white">Crypto Earn Go</h2>
+                <p className="text-xs text-slate-400">{t.nav.connectingServer}</p>
+              </div>
+              <div className="w-6 h-6 border-2 border-amber-500/30 border-t-amber-400 rounded-full animate-spin" />
+              <div className="shrink-0 w-full pb-safe" />
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col overflow-y-auto bg-slate-950 pb-safe">
+              <MobileAuthModal mandatory />
+            </div>
+          )
         ) : (
-          <div className="shrink-0 w-full bg-slate-950 pb-safe" />
+          <>
+            {/* REAL-TIME HEADS-UP PUSH NOTIFICATION BANNER */}
+            {!isBannedOrSuspended && <PushNotificationBanner />}
+
+            {/* APP HEADER */}
+            {showMobileHeader && <MobileHeader />}
+
+            {/* SCROLLABLE SCREEN CONTENT WITH ANDROID PULL-TO-REFRESH */}
+            <PullToRefresh
+              onRefresh={handlePullRefresh}
+              className="flex-1 overflow-y-auto bg-slate-950 text-slate-100 scrollbar-thin scrollbar-thumb-slate-800"
+            >
+              {renderActiveScreen()}
+            </PullToRefresh>
+
+            {/* BOTTOM ANDROID TAB NAVIGATION (4 Tabs) */}
+            {!isBannedOrSuspended ? (
+              <nav className="shrink-0 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-2 pt-1.5 pb-[max(0.375rem,var(--app-inset-bottom))] grid grid-cols-4 items-center z-30 shadow-lg">
+                {/* Home */}
+                <button
+                  onClick={() => setActiveMobileTab('home')}
+                  className={`flex flex-col items-center py-1 px-2 rounded-xl transition-all ${
+                    activeMobileTab === 'home'
+                      ? 'text-amber-400 font-bold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Home className="w-5 h-5 mb-0.5" />
+                  <span className="text-[10px] whitespace-nowrap">{t.nav.home}</span>
+                </button>
+
+                {/* Products */}
+                <button
+                  onClick={() => setActiveMobileTab('products')}
+                  className={`flex flex-col items-center py-1 px-1.5 rounded-xl transition-all ${
+                    activeMobileTab === 'products'
+                      ? 'text-amber-400 font-bold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <ShoppingBag className="w-5 h-5 mb-0.5" />
+                  <span className="text-[10px] whitespace-nowrap">{t.nav.products}</span>
+                </button>
+
+                {/* Wallet */}
+                <button
+                  onClick={() => setActiveMobileTab('wallet')}
+                  className={`relative flex flex-col items-center py-1 px-2 rounded-xl transition-all ${
+                    activeMobileTab === 'wallet'
+                      ? 'text-amber-400 font-bold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {hasUnreadWalletPush && (
+                    <span className="absolute top-0.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-slate-900" />
+                  )}
+                  <Wallet className="w-5 h-5 mb-0.5" />
+                  <span className="text-[10px] whitespace-nowrap">{t.nav.wallet}</span>
+                </button>
+
+                {/* Profile */}
+                <button
+                  onClick={() => {
+                    setActiveMobileTab('profile');
+                    if (activeMobileTab === 'profile' && isProfileAdminOpen) {
+                      setIsProfileAdminOpen(false);
+                    }
+                  }}
+                  className={`flex flex-col items-center py-1 px-2 rounded-xl transition-all ${
+                    activeMobileTab === 'profile'
+                      ? 'text-amber-400 font-bold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <User className="w-5 h-5 mb-0.5" />
+                  <span className="text-[10px] whitespace-nowrap">{t.nav.profile}</span>
+                </button>
+              </nav>
+            ) : (
+              <div className="shrink-0 w-full bg-slate-950 pb-safe" />
+            )}
+          </>
         )}
 
         {/* SIMULATED BOTTOM ANDROID GESTURE PILL BAR (Desktop Preview Only) */}
@@ -264,7 +278,7 @@ export const AndroidFrame: React.FC = () => {
         )}
 
         {/* MODALS */}
-        <MobileAuthModal />
+        {isAuthenticated && <MobileAuthModal />}
         <AppUpdateModal />
       </div>
     </div>

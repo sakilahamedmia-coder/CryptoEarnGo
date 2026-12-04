@@ -22,9 +22,9 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="bg-amber-500/95 text-slate-950 px-3 py-1.5 text-[11px] font-bold flex items-center justify-center space-x-1.5 shrink-0">
+    <div className="bg-rose-600 text-white px-3 py-1.5 text-[11px] font-bold flex items-center justify-center space-x-1.5 shrink-0">
       <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>Offline Mode — Showing cached data</span>
+      <span>No Internet Connection — Online connection required to sync</span>
     </div>
   );
 };

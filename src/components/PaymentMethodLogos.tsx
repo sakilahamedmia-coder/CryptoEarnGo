@@ -168,68 +168,42 @@ export const PaymentMethodSvg: React.FC<{ method: PaymentMethodBadge; className?
   switch (method) {
     case 'bkash':
       return (
-        <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" className={className} aria-label="bKash Official Logo">
-          <rect width="32" height="32" rx="8" fill="#E2136E" />
-          {/* Authentic multi-facet origami Doyel bird */}
-          <path d="M6.4 12.6L12.6 15.8L10.8 19.6L6.4 12.6Z" fill="#B50953" />
-          <path d="M8.6 10.6L16.2 7.2L19.6 14.2L12.6 15.8L8.6 10.6Z" fill="#FFFFFF" />
-          <path d="M19.6 14.2L25.4 11.4L21.5 17.6L16.2 18.1L19.6 14.2Z" fill="#FFD1E4" />
-          <path d="M12.6 15.8L19.6 14.2L15.4 25.2L10.8 19.6L12.6 15.8Z" fill="#FFFFFF" />
-          <path d="M19.6 14.2L21.5 17.6L15.4 25.2L19.6 14.2Z" fill="#FF9AC3" />
-        </svg>
+        <img
+          src="/assets/aistudio/1701670291bKash-App-Logo-PNG_d4690375.png"
+          alt="bKash Official Logo"
+          referrerPolicy="no-referrer"
+          className={`${className} object-cover bg-[#E2136E] rounded-lg`}
+        />
       );
 
     case 'nagad':
       return (
-        <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" className={className} aria-label="Nagad Official Logo">
-          <defs>
-            <linearGradient id="nagadOfficialGrad" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#F7941D" />
-              <stop offset="55%" stopColor="#F15A24" />
-              <stop offset="100%" stopColor="#ED1C24" />
-            </linearGradient>
-          </defs>
-          <rect width="32" height="32" rx="8" fill="url(#nagadOfficialGrad)" />
-          {/* Authentic Nagad sun/flame ring */}
-          <circle cx="16" cy="16" r="9.2" stroke="#FFFFFF" strokeWidth="2.1" />
-          <path
-            d="M16.2 8.9C18.5 11.8 19.8 14.2 19.8 16.6C19.8 19.1 18.1 21 16 21C13.9 21 12.2 19.1 12.2 16.6C12.2 14.8 13.1 13.3 14.5 12C14.7 13.6 15.5 14.7 16.5 15.2C16.2 13.4 15.9 11.4 16.2 8.9Z"
-            fill="#FFFFFF"
-          />
-        </svg>
+        <img
+          src="/assets/aistudio/plugin-3_a5692336.png"
+          alt="Nagad Official Logo"
+          referrerPolicy="no-referrer"
+          className={`${className} object-cover bg-[#F15A24] rounded-lg`}
+        />
       );
 
     case 'rocket':
       return (
-        <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" className={className} aria-label="DBBL Rocket Official Logo">
-          <defs>
-            <linearGradient id="rocketOfficialGrad" x1="3" y1="3" x2="29" y2="29" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#A136A8" />
-              <stop offset="100%" stopColor="#6D1E75" />
-            </linearGradient>
-          </defs>
-          <rect width="32" height="32" rx="8" fill="url(#rocketOfficialGrad)" />
-          <circle cx="16" cy="16" r="10.2" stroke="#FFFFFF" strokeOpacity="0.3" strokeWidth="1.4" />
-          <path
-            d="M21.8 10.2C18.2 10.2 14.6 12.1 12.6 14.9L9.8 15.5L8.6 18.1L12.1 18.9L13.1 19.9L13.9 23.4L16.5 22.2L17.1 19.4C19.9 17.4 21.8 13.8 21.8 10.2Z"
-            fill="#FFFFFF"
-          />
-          <circle cx="17.3" cy="14.7" r="1.7" fill="#8C3494" />
-          <path d="M8.5 23.5L11.2 20.8" stroke="#FFD54F" strokeWidth="2" strokeLinecap="round" />
-        </svg>
+        <img
+          src="/assets/aistudio/1796299865391_c76d086f.jpg"
+          alt="Rocket Official Logo"
+          referrerPolicy="no-referrer"
+          className={`${className} object-contain bg-white rounded-lg p-0.5`}
+        />
       );
 
     case 'upay':
       return (
-        <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" className={className} aria-label="Upay Official Logo">
-          <rect width="32" height="32" rx="8" fill="#FFD100" />
-          {/* Authentic Upay navy-blue curved emblem */}
-          <path
-            d="M9.5 9.2H13.8V17.4C13.8 19.1 14.7 20.1 16.1 20.1C17.5 20.1 18.4 19.1 18.4 17.4V9.2H22.7V17.5C22.7 21.4 20 23.8 16.1 23.8C12.2 23.8 9.5 21.4 9.5 17.5V9.2Z"
-            fill="#004C97"
-          />
-          <circle cx="22.4" cy="8.4" r="2.1" fill="#E31837" />
-        </svg>
+        <img
+          src="/assets/aistudio/1796299890357_ba019587.jpg"
+          alt="Upay Official Logo"
+          referrerPolicy="no-referrer"
+          className={`${className} object-contain bg-white rounded-lg p-0.5`}
+        />
       );
 
     case 'phonepe':
@@ -488,4 +462,22 @@ export const VerifiedContactChips: React.FC<{
     </>
   );
 };
+
+export function getPaymentMethodBadgeKey(raw?: string): PaymentMethodBadge {
+  const lower = String(raw || '').trim().toLowerCase();
+  if (lower.includes('bkash')) return 'bkash';
+  if (lower.includes('nagad')) return 'nagad';
+  if (lower.includes('rocket') || lower.includes('dbbl')) return 'rocket';
+  if (lower.includes('upay')) return 'upay';
+  if (lower.includes('phonepe')) return 'phonepe';
+  if (lower.includes('gpay') || lower.includes('google pay')) return 'gpay';
+  if (lower.includes('paytm')) return 'paytm';
+  if (lower.includes('upi')) return 'upi';
+  if (lower.includes('esewa')) return 'esewa';
+  if (lower.includes('khalti')) return 'khalti';
+  if (lower.includes('ime')) return 'imepay';
+  if (lower.includes('binance')) return 'binance';
+  return 'crypto';
+}
+
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { DepositNetworkConfig } from '../../types';
+import { DepositNetworkConfig, WithdrawalMethodConfig, PaymentMethodBadge } from '../../types';
 import {
   CreditCard,
   ArrowDownToLine,
@@ -20,6 +20,7 @@ import {
   ShoppingBag
 } from 'lucide-react';
 import { DepositMarketLogo, DEPOSIT_LOGO_PRESETS } from '../DepositMarketLogo';
+import { PaymentMethodSvg } from '../PaymentMethodLogos';
 
 async function copyTextReliably(text: string): Promise<boolean> {
   try {
@@ -111,8 +112,142 @@ const DEFAULT_ADMIN_DEPOSIT_NETWORKS: DepositNetworkConfig[] = [
     feeLabel: '0 USDT',
     explorerTxBase: 'https://etherscan.io/tx/',
     enabled: true
+  },
+  {
+    id: 'BINANCE_PAY',
+    code: 'Binance Pay',
+    name: 'Binance Pay (UID / Pay ID)',
+    shortLabel: 'Binance Pay',
+    logoKey: 'binance',
+    walletAddress: '482910537',
+    minDeposit: 5,
+    estimatedTime: 'Instant (~30 secs)',
+    confirmations: 'Instant Internal Transfer',
+    feeLabel: '0 USDT',
+    explorerTxBase: 'https://www.binance.com/',
+    enabled: true
+  },
+  {
+    id: 'BD_BKASH',
+    code: 'bKash',
+    name: 'bKash (Personal / Agent)',
+    shortLabel: 'bKash',
+    logoKey: 'bkash',
+    walletAddress: '01711000111',
+    minDeposit: 5,
+    estimatedTime: '~3 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://www.bkash.com/',
+    enabled: true
+  },
+  {
+    id: 'BD_NAGAD',
+    code: 'Nagad',
+    name: 'Nagad (Personal / Agent)',
+    shortLabel: 'Nagad',
+    logoKey: 'nagad',
+    walletAddress: '01811000222',
+    minDeposit: 5,
+    estimatedTime: '~3 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://nagad.com.bd/',
+    enabled: true
+  },
+  {
+    id: 'BD_ROCKET',
+    code: 'Rocket',
+    name: 'Rocket (DBBL Mobile Banking)',
+    shortLabel: 'Rocket',
+    logoKey: 'rocket',
+    walletAddress: '019110003334',
+    minDeposit: 5,
+    estimatedTime: '~5 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://www.dutchbanglabank.com/',
+    enabled: true
+  },
+  {
+    id: 'BD_UPAY',
+    code: 'Upay',
+    name: 'Upay (UCB Mobile Banking)',
+    shortLabel: 'Upay',
+    logoKey: 'upay',
+    walletAddress: '01611000444',
+    minDeposit: 5,
+    estimatedTime: '~5 mins',
+    confirmations: 'TrxID Verification',
+    feeLabel: '0%',
+    explorerTxBase: 'https://www.upaybd.com/',
+    enabled: true
   }
 ];
+
+const DEFAULT_ADMIN_BD_WITHDRAWAL_METHODS: WithdrawalMethodConfig[] = [
+  {
+    id: 'BKASH',
+    name: 'bKash',
+    shortLabel: 'bKash',
+    logoKey: 'bkash',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-15 mins',
+    accountLabel: 'Your bKash Personal Number',
+    accountPlaceholder: '01XXXXXXXXX (11-digit bKash number)',
+    enabled: true
+  },
+  {
+    id: 'NAGAD',
+    name: 'Nagad',
+    shortLabel: 'Nagad',
+    logoKey: 'nagad',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-15 mins',
+    accountLabel: 'Your Nagad Personal Number',
+    accountPlaceholder: '01XXXXXXXXX (11-digit Nagad number)',
+    enabled: true
+  },
+  {
+    id: 'ROCKET',
+    name: 'Rocket',
+    shortLabel: 'Rocket',
+    logoKey: 'rocket',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-20 mins',
+    accountLabel: 'Your Rocket Account Number',
+    accountPlaceholder: '01XXXXXXXXX (11 or 12-digit Rocket number)',
+    enabled: true
+  },
+  {
+    id: 'UPAY',
+    name: 'Upay',
+    shortLabel: 'Upay',
+    logoKey: 'upay',
+    accountNumber: '',
+    minWithdrawal: 100,
+    feePercent: 2.0,
+    estimatedTime: '~5-15 mins',
+    accountLabel: 'Your Upay Personal Number',
+    accountPlaceholder: '01XXXXXXXXX (11-digit Upay number)',
+    enabled: true
+  }
+];
+
+function resolveBdMethodBadge(methodIdOrNetwork?: string): PaymentMethodBadge {
+  const key = String(methodIdOrNetwork || '').trim().toLowerCase();
+  if (key.includes('bkash')) return 'bkash';
+  if (key.includes('nagad')) return 'nagad';
+  if (key.includes('rocket')) return 'rocket';
+  if (key.includes('upay')) return 'upay';
+  return 'crypto';
+}
 
 function getExplorerUrl(networkName: string | undefined, txHash: string): string {
   const lower = (networkName || '').toLowerCase();
@@ -138,6 +273,7 @@ export const AdminFinancials: React.FC = () => {
     addDepositMarket,
     updateDepositMarket,
     deleteDepositMarket,
+    updateWithdrawalMethod,
     addToast
   } = useApp();
 
@@ -146,15 +282,30 @@ export const AdminFinancials: React.FC = () => {
   // Form states for system financial settings
   const [walletAddress, setWalletAddress] = useState(settings?.usdtBep20Address || '');
   const [minDeposit, setMinDeposit] = useState(settings?.minDeposit?.toString() || '10');
-  const [minWithdrawal, setMinWithdrawal] = useState(settings?.minWithdrawal?.toString() || '2');
-  const [feePercent, setFeePercent] = useState(settings?.withdrawalFeePercent?.toString() || '1.0');
+  const [withdrawalsEnabled, setWithdrawalsEnabled] = useState<boolean>(settings?.withdrawalsEnabled !== false);
+  const [bdtExchangeRate, setBdtExchangeRate] = useState(settings?.bdtExchangeRate?.toString() || '120');
+  const [minWithdrawal, setMinWithdrawal] = useState(
+    (settings?.minWithdrawalBdt ?? settings?.minWithdrawal ?? 100).toString()
+  );
+  const [feePercent, setFeePercent] = useState(settings?.withdrawalFeePercent?.toString() || '2.0');
   const [referralPercent, setReferralPercent] = useState(settings?.referralCommissionPercent?.toString() || '10');
   const [firstTaskBonusPercent, setFirstTaskBonusPercent] = useState(settings?.firstTaskBonusPercent?.toString() || '20');
+  const [productDeliveryCharge, setProductDeliveryCharge] = useState(
+    settings?.productDeliveryCharge !== undefined ? settings.productDeliveryCharge.toString() : '2'
+  );
   const [depositNetworks, setDepositNetworks] = useState<DepositNetworkConfig[]>(
     Array.isArray(settings?.depositNetworks)
       ? settings.depositNetworks
       : DEFAULT_ADMIN_DEPOSIT_NETWORKS
   );
+  const [withdrawalMethods, setWithdrawalMethods] = useState<WithdrawalMethodConfig[]>(
+    Array.isArray(settings?.withdrawalMethods) &&
+      settings.withdrawalMethods.some((m) => ['BKASH', 'NAGAD', 'ROCKET', 'UPAY'].includes(m.id.toUpperCase()))
+      ? settings.withdrawalMethods
+      : DEFAULT_ADMIN_BD_WITHDRAWAL_METHODS
+  );
+  const [savingWthMethodId, setSavingWthMethodId] = useState<string | null>(null);
+  const [isTogglingMasterWithdrawals, setIsTogglingMasterWithdrawals] = useState<boolean>(false);
 
   // Add New Market Form State
   const [showAddMarketForm, setShowAddMarketForm] = useState(false);
@@ -182,12 +333,25 @@ export const AdminFinancials: React.FC = () => {
     if (settings) {
       setWalletAddress(settings.usdtBep20Address || '');
       setMinDeposit(settings.minDeposit?.toString() || '10');
-      setMinWithdrawal(settings.minWithdrawal?.toString() || '2');
-      setFeePercent(settings.withdrawalFeePercent?.toString() || '1.0');
+      setWithdrawalsEnabled(settings.withdrawalsEnabled !== false);
+      setBdtExchangeRate(settings.bdtExchangeRate?.toString() || '120');
+      setMinWithdrawal((settings.minWithdrawalBdt ?? settings.minWithdrawal ?? 100).toString());
+      setFeePercent(settings.withdrawalFeePercent?.toString() || '2.0');
       setReferralPercent(settings.referralCommissionPercent?.toString() || '10');
       setFirstTaskBonusPercent(settings.firstTaskBonusPercent?.toString() || '20');
+      if (settings.productDeliveryCharge !== undefined) {
+        setProductDeliveryCharge(settings.productDeliveryCharge.toString());
+      }
       if (Array.isArray(settings.depositNetworks)) {
         setDepositNetworks(settings.depositNetworks);
+      }
+      if (
+        Array.isArray(settings.withdrawalMethods) &&
+        settings.withdrawalMethods.some((m) => ['BKASH', 'NAGAD', 'ROCKET', 'UPAY'].includes(m.id.toUpperCase()))
+      ) {
+        setWithdrawalMethods(settings.withdrawalMethods);
+      } else {
+        setWithdrawalMethods(DEFAULT_ADMIN_BD_WITHDRAWAL_METHODS);
       }
     }
   }, [settings]);
@@ -299,6 +463,56 @@ export const AdminFinancials: React.FC = () => {
     }
   };
 
+  const updateWithdrawalMethodRow = (id: string, patch: Partial<WithdrawalMethodConfig>) => {
+    setWithdrawalMethods((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, ...patch } : m))
+    );
+  };
+
+  const handleToggleMasterWithdrawals = async () => {
+    setIsTogglingMasterWithdrawals(true);
+    const nextEnabled = !withdrawalsEnabled;
+    const ok = await updateSettings({ withdrawalsEnabled: nextEnabled });
+    if (ok) {
+      setWithdrawalsEnabled(nextEnabled);
+    }
+    setIsTogglingMasterWithdrawals(false);
+  };
+
+  const handleToggleWithdrawalMethodEnabled = async (method: WithdrawalMethodConfig) => {
+    setSavingWthMethodId(method.id);
+    await updateWithdrawalMethod(method.id, { enabled: !method.enabled });
+    setSavingWthMethodId(null);
+  };
+
+  const handleSaveSingleWithdrawalMethod = async (method: WithdrawalMethodConfig) => {
+    setSavingWthMethodId(method.id);
+    await updateWithdrawalMethod(method.id, {
+      minWithdrawal: Math.max(1, Number(method.minWithdrawal) || 100),
+      feePercent: Math.max(0, Math.min(50, Number(method.feePercent) || 0)),
+      estimatedTime: method.estimatedTime,
+      enabled: method.enabled
+    });
+    setSavingWthMethodId(null);
+  };
+
+  const handleApplyChargeAndMinToAll = async () => {
+    const nextFee = Math.max(0, Math.min(50, parseFloat(feePercent) || 0));
+    const nextMin = Math.max(1, parseFloat(minWithdrawal) || 100);
+    const updatedMethods = withdrawalMethods.map((m) => ({
+      ...m,
+      feePercent: Number(nextFee.toFixed(2)),
+      minWithdrawal: Number(nextMin.toFixed(2))
+    }));
+    setWithdrawalMethods(updatedMethods);
+    await updateSettings({
+      withdrawalFeePercent: nextFee,
+      minWithdrawalBdt: nextMin,
+      minWithdrawal: nextMin,
+      withdrawalMethods: updatedMethods
+    });
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     const syncedNetworks = depositNetworks.map((net) =>
@@ -310,14 +524,22 @@ export const AdminFinancials: React.FC = () => {
           }
         : net
     );
+    const minBdtNum = Math.max(1, parseFloat(minWithdrawal) || 100);
+    const feeNum = Math.max(0, Math.min(50, parseFloat(feePercent) || 0));
+    const rateNum = Math.max(1, parseFloat(bdtExchangeRate) || 120);
     await updateSettings({
       usdtBep20Address: walletAddress.trim(),
       minDeposit: parseFloat(minDeposit) || 10,
       depositNetworks: syncedNetworks,
-      minWithdrawal: parseFloat(minWithdrawal) || 2, // strictly minimum $2
-      withdrawalFeePercent: parseFloat(feePercent) || 1.0,
+      withdrawalsEnabled,
+      bdtExchangeRate: rateNum,
+      minWithdrawalBdt: minBdtNum,
+      minWithdrawal: minBdtNum,
+      withdrawalFeePercent: feeNum,
+      withdrawalMethods,
       referralCommissionPercent: parseFloat(referralPercent) || 10,
-      firstTaskBonusPercent: parseFloat(firstTaskBonusPercent) || 20
+      firstTaskBonusPercent: parseFloat(firstTaskBonusPercent) || 20,
+      productDeliveryCharge: Math.max(0, Number((parseFloat(productDeliveryCharge) || 0).toFixed(2)))
     });
   };
 
@@ -473,16 +695,20 @@ export const AdminFinancials: React.FC = () => {
 
                       <td className="py-3.5 px-4 font-mono text-[11px] text-slate-300">
                         <div className="flex items-center space-x-2 bg-slate-950 px-2 py-1 rounded border border-slate-800 max-w-xs truncate">
-                          <span className="truncate">{dep.txHash}</span>
-                          <a
-                            href={getExplorerUrl(dep.network, dep.txHash)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-amber-400 hover:text-amber-300 shrink-0"
-                            title="Verify on Explorer"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
+                          <span className="truncate select-all">{dep.txHash}</span>
+                          {!['bkash', 'nagad', 'rocket', 'upay', 'binance'].some((k) =>
+                            String(dep.network || '').toLowerCase().includes(k)
+                          ) && (
+                            <a
+                              href={getExplorerUrl(dep.network, dep.txHash)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-amber-400 hover:text-amber-300 shrink-0"
+                              title="Verify on Explorer"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          )}
                         </div>
                       </td>
 
@@ -608,15 +834,34 @@ export const AdminFinancials: React.FC = () => {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center space-x-2">
+                            <PaymentMethodSvg
+                              method={resolveBdMethodBadge(wth.methodId || wth.network)}
+                              className="w-5 h-5 rounded shrink-0"
+                            />
                             <span className="text-xs font-black text-white truncate">{wth.userName}</span>
                             <span className="text-[10px] font-mono text-amber-400 font-bold shrink-0">
                               {wth.userId}
                             </span>
                           </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
-                            Net Payout: <strong className="text-emerald-400">${wth.finalAmount.toFixed(2)} USDT</strong>
-                            <span className="text-slate-600 mx-1.5">·</span>
-                            <span>{wth.network}</span>
+                          <div className="text-[11px] text-slate-400 mt-1 tabular-nums flex flex-wrap items-center gap-x-1.5">
+                            <span>
+                              Net Payout:{' '}
+                              <strong className="text-emerald-400">
+                                {wth.currency === 'BDT' || typeof wth.finalAmountBdt === 'number'
+                                  ? `৳${Number(wth.finalAmountBdt ?? 0).toFixed(2)} BDT`
+                                  : `$${wth.finalAmount.toFixed(2)} USDT`}
+                              </strong>
+                            </span>
+                            <span className="text-slate-600">·</span>
+                            <span className="font-bold text-slate-200">{wth.network}</span>
+                            {(wth.currency === 'BDT' || typeof wth.feeBdt === 'number') && (
+                              <>
+                                <span className="text-slate-600">·</span>
+                                <span className="text-amber-400">
+                                  Charge: ৳{Number(wth.feeBdt ?? 0).toFixed(2)} ({Number(wth.feePercent ?? 2).toFixed(1)}%)
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
 
@@ -678,14 +923,16 @@ export const AdminFinancials: React.FC = () => {
                     <th className="py-3 px-4">User</th>
                     <th className="py-3 px-4">Gross Amount</th>
                     <th className="py-3 px-4">Fee & Net</th>
-                    <th className="py-3 px-4">Target BEP-20 Address</th>
+                    <th className="py-3 px-4">Target Account / Address</th>
                     <th className="py-3 px-4">Date</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
-                  {allWithdrawals.map((wth) => (
+                  {allWithdrawals.map((wth) => {
+                    const isBdt = wth.currency === 'BDT' || typeof wth.amountBdt === 'number';
+                    return (
                     <tr key={wth.id} className="hover:bg-slate-800/40 transition-colors">
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-white">{wth.userName}</div>
@@ -695,20 +942,39 @@ export const AdminFinancials: React.FC = () => {
                         </span>
                       </td>
 
-                      <td className="py-3.5 px-4 font-black text-rose-400 text-sm">
-                        ${wth.amount.toFixed(2)} USDT
+                      <td className="py-3.5 px-4 tabular-nums">
+                        <div className="font-black text-rose-400 text-sm">
+                          {isBdt
+                            ? `৳${Number(wth.amountBdt ?? 0).toFixed(0)} BDT`
+                            : `$${wth.amount.toFixed(2)} USDT`}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          Wallet: -${wth.amount.toFixed(2)} USDT
+                        </div>
                       </td>
 
-                      <td className="py-3.5 px-4">
+                      <td className="py-3.5 px-4 tabular-nums">
                         <span className="font-black text-emerald-400 block">
-                          Net: ${wth.finalAmount.toFixed(2)} USDT
+                          Net:{' '}
+                          {isBdt
+                            ? `৳${Number(wth.finalAmountBdt ?? 0).toFixed(2)} BDT`
+                            : `$${wth.finalAmount.toFixed(2)} USDT`}
                         </span>
-                        <span className="text-[10px] text-slate-500">
-                          Fee: ${wth.fee.toFixed(2)}
+                        <span className="text-[10px] text-amber-400">
+                          {isBdt
+                            ? `Charge (${Number(wth.feePercent ?? 2).toFixed(1)}%): ৳${Number(wth.feeBdt ?? 0).toFixed(2)} BDT`
+                            : `Fee: $${wth.fee.toFixed(2)}`}
                         </span>
                       </td>
 
                       <td className="py-3.5 px-4 font-mono text-[11px] text-slate-300">
+                        <div className="flex items-center space-x-1.5 text-[11px] font-sans font-bold text-white mb-1">
+                          <PaymentMethodSvg
+                            method={resolveBdMethodBadge(wth.methodId || wth.network)}
+                            className="w-4 h-4 rounded shrink-0"
+                          />
+                          <span>{wth.network}</span>
+                        </div>
                         <div className="flex items-center space-x-2 bg-slate-950 px-2 py-1 rounded border border-slate-800 max-w-xs">
                           <span className="truncate select-all">{wth.toAddress}</span>
                           <button
@@ -719,7 +985,7 @@ export const AdminFinancials: React.FC = () => {
                                 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                                 : 'bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700'
                             }`}
-                            title="Copy withdrawal address"
+                            title="Copy withdrawal number or address"
                           >
                             {copiedAddressKey === `row-${wth.id}` ? (
                               <Check className="w-3 h-3" />
@@ -761,7 +1027,18 @@ export const AdminFinancials: React.FC = () => {
                             <button
                               onClick={() => {
                                 setApproveWthId(wth.id);
-                                setCustomTxHash(`0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`);
+                                const prefixMap: Record<string, string> = {
+                                  BKASH: 'BKS',
+                                  NAGAD: 'NGD',
+                                  ROCKET: 'RKT',
+                                  UPAY: 'UPY'
+                                };
+                                const pfx = prefixMap[String(wth.methodId || '').toUpperCase()];
+                                setCustomTxHash(
+                                  pfx
+                                    ? `${pfx}-${Date.now().toString(36).toUpperCase()}`
+                                    : `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
+                                );
                               }}
                               className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
                             >
@@ -769,13 +1046,14 @@ export const AdminFinancials: React.FC = () => {
                             </button>
                           </div>
                         ) : (
-                          <div className="text-[10px] font-mono text-emerald-400 truncate max-w-[120px]">
-                            {wth.txHash ? `Tx: ${wth.txHash.slice(0, 8)}...` : 'Completed'}
+                          <div className="text-[10px] font-mono text-emerald-400 truncate max-w-[140px]">
+                            {wth.txHash ? `Trx: ${wth.txHash.slice(0, 12)}` : 'Completed'}
                           </div>
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -790,7 +1068,7 @@ export const AdminFinancials: React.FC = () => {
             <div className="p-4 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
               <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center space-x-2">
                 <ShoppingBag className="w-4 h-4 text-cyan-400" />
-                <span>Live Product Orders & Mining Plans Ledger</span>
+                <span>Product Orders &amp; Delivery Ledger</span>
               </h2>
               <span className="text-xs text-cyan-400 font-bold tabular-nums">
                 {allOrders.length} total order{allOrders.length === 1 ? '' : 's'}
@@ -808,18 +1086,23 @@ export const AdminFinancials: React.FC = () => {
                     <tr>
                       <th className="py-3 px-4">Order ID</th>
                       <th className="py-3 px-4">Buyer</th>
-                      <th className="py-3 px-4">Product & Price</th>
-                      <th className="py-3 px-4">Daily Yield & Progress</th>
-                      <th className="py-3 px-4">Total Earned</th>
-                      <th className="py-3 px-4">Purchased At</th>
+                      <th className="py-3 px-4">Product &amp; Payment</th>
+                      <th className="py-3 px-4">Delivery Info</th>
+                      <th className="py-3 px-4">Options &amp; Qty</th>
+                      <th className="py-3 px-4">Paid / COD</th>
+                      <th className="py-3 px-4">Ordered At</th>
                       <th className="py-3 px-4">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/80">
                     {allOrders.map((ord) => {
                       const buyer = allUsers.find((u) => u.id === ord.userId);
+                      const isDeliveryOnly = ord.paymentMode === 'delivery_only';
+                      const paidAmt = ord.paidAmount !== undefined ? ord.paidAmount : ord.productPrice;
+                      const qty = ord.quantity && ord.quantity > 0 ? ord.quantity : 1;
+                      const optEntries = ord.selectedOptions ? Object.entries(ord.selectedOptions) : [];
                       return (
-                        <tr key={ord.id} className="hover:bg-slate-800/40 transition-colors">
+                        <tr key={ord.id} className="hover:bg-slate-800/40 transition-colors align-top">
                           <td className="py-3.5 px-4 font-mono text-[11px] text-cyan-400 font-bold">
                             {ord.id}
                           </td>
@@ -835,21 +1118,63 @@ export const AdminFinancials: React.FC = () => {
                           <td className="py-3.5 px-4">
                             <div className="font-bold text-white">{ord.productTitle}</div>
                             <div className="text-[11px] font-black text-amber-400 tabular-nums mt-0.5">
-                              ${ord.productPrice.toFixed(2)} USDT
+                              Subtotal: ${ord.productPrice.toFixed(2)} USDT
                             </div>
+                            <div className="text-[10px] text-slate-300 tabular-nums mt-0.5">
+                              <span className={isDeliveryOnly ? 'text-cyan-400 font-bold' : 'text-emerald-400 font-bold'}>
+                                {isDeliveryOnly ? 'Delivery Charge Only' : 'Full Payment'}
+                              </span>
+                              {ord.deliveryCharge !== undefined ? ` · Del: $${ord.deliveryCharge.toFixed(2)}` : ''}
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-4 max-w-[220px]">
+                            {ord.shippingInfo ? (
+                              <div className="space-y-0.5 text-[11px]">
+                                <div className="font-bold text-white">{ord.shippingInfo.fullName}</div>
+                                <div className="text-emerald-400 font-mono text-[10px]">{ord.shippingInfo.phone}</div>
+                                <div className="text-slate-300">
+                                  {ord.shippingInfo.city}
+                                  {ord.shippingInfo.postalCode ? ` - ${ord.shippingInfo.postalCode}` : ''}
+                                </div>
+                                <div className="text-[10px] text-slate-400 break-words">
+                                  {ord.shippingInfo.address}
+                                </div>
+                                {ord.shippingInfo.note && (
+                                  <div className="text-[10px] text-amber-300 italic break-words">
+                                    Note: {ord.shippingInfo.note}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[10px] text-slate-500">No shipping info</span>
+                            )}
                           </td>
 
                           <td className="py-3.5 px-4 tabular-nums">
-                            <div className="text-emerald-400 font-bold">
-                              +${ord.dailyRewardAmount.toFixed(2)} / day
-                            </div>
-                            <div className="text-[10px] text-slate-400 mt-0.5">
-                              {ord.daysClaimed} / {ord.durationDays} days claimed
-                            </div>
+                            <div className="text-white font-bold">Qty: ×{qty}</div>
+                            {optEntries.length > 0 ? (
+                              <div className="text-[10px] text-slate-400 mt-0.5 space-y-0.5">
+                                {optEntries.map(([k, v]) => (
+                                  <div key={k}>
+                                    {k}: <span className="text-slate-200">{v}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-[10px] text-slate-500">Standard</span>
+                            )}
                           </td>
 
-                          <td className="py-3.5 px-4 font-black text-emerald-400 tabular-nums">
-                            +${ord.totalEarnedFromOrder.toFixed(2)} USDT
+                          <td className="py-3.5 px-4 tabular-nums">
+                            <div className="font-black text-emerald-400">
+                              Paid: ${paidAmt.toFixed(2)}
+                            </div>
+                            {ord.dueOnDelivery && ord.dueOnDelivery > 0 ? (
+                              <div className="text-[10px] text-amber-300 font-bold mt-0.5">
+                                COD: ${ord.dueOnDelivery.toFixed(2)}
+                              </div>
+                            ) : null}
                           </td>
 
                           <td className="py-3.5 px-4 text-slate-400 text-[11px]">
@@ -936,12 +1261,12 @@ export const AdminFinancials: React.FC = () => {
 
               <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-400 block">
-                  Minimum Withdrawal ($2 default)
+                  Default Min Withdrawal (৳ BDT)
                 </label>
                 <input
                   type="number"
-                  min="2"
-                  step="0.01"
+                  min="1"
+                  step="1"
                   required
                   value={minWithdrawal}
                   onChange={(e) => setMinWithdrawal(e.target.value)}
@@ -951,17 +1276,17 @@ export const AdminFinancials: React.FC = () => {
 
               <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-400 block">
-                  Withdrawal Fee (%)
+                  Default Transaction Charge (%)
                 </label>
                 <input
                   type="number"
                   min="0"
-                  max="15"
+                  max="50"
                   step="0.1"
                   required
                   value={feePercent}
                   onChange={(e) => setFeePercent(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-bold focus:outline-none focus:border-amber-500"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500"
                 />
               </div>
 
@@ -982,8 +1307,24 @@ export const AdminFinancials: React.FC = () => {
               </div>
             </div>
 
-            {/* Referral Bonus Rules */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-800">
+            {/* BDT Conversion Rate, Referral Bonus & Product Delivery Charge */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-800">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-400 block">
+                  USDT to BDT Rate (৳ BDT per 1 USDT)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="10000"
+                  step="0.5"
+                  required
+                  value={bdtExchangeRate}
+                  onChange={(e) => setBdtExchangeRate(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-emerald-400 font-bold focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
               <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-400 block">
                   First-Task Referral Bonus (%)
@@ -999,6 +1340,175 @@ export const AdminFinancials: React.FC = () => {
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500"
                 />
               </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-400 block">
+                  Global Product Delivery Charge (USDT)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="10000"
+                  step="0.1"
+                  required
+                  value={productDeliveryCharge}
+                  onChange={(e) => setProductDeliveryCharge(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-cyan-400 font-bold focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Bangladeshi Taka (BDT) Withdrawal & Method Controls (bKash, Nagad, Rocket, Upay) */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-white flex items-center space-x-2">
+                  <Wallet className="w-4 h-4 text-emerald-400" />
+                  <span>Bangladeshi BDT Withdrawal Control (bKash, Nagad, Rocket &amp; Upay)</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Turn withdrawals ON or OFF anytime, toggle each wallet individually, set ৳100+ minimums, and adjust Transaction Charge (%).
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  disabled={isTogglingMasterWithdrawals}
+                  onClick={handleToggleMasterWithdrawals}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-black border flex items-center space-x-1.5 transition-colors whitespace-nowrap ${
+                    withdrawalsEnabled
+                      ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border-emerald-500/40'
+                      : 'bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border-rose-500/40'
+                  }`}
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  <span>
+                    {withdrawalsEnabled ? 'Withdrawals: ON' : 'Withdrawals: OFF'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleApplyChargeAndMinToAll}
+                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-lg transition-colors whitespace-nowrap"
+                >
+                  Apply {feePercent || '0'}% Charge &amp; ৳{minWithdrawal || '100'} to All
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {withdrawalMethods.map((method) => {
+                const isBusy = savingWthMethodId === method.id;
+                return (
+                  <div
+                    key={method.id}
+                    className={`rounded-xl bg-slate-950 border p-4 space-y-3 transition-colors ${
+                      method.enabled ? 'border-slate-800' : 'border-rose-500/35 opacity-80'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                      <div className="flex items-center space-x-2.5">
+                        <PaymentMethodSvg
+                          method={resolveBdMethodBadge(method.logoKey || method.id)}
+                          className="w-8 h-8 rounded-lg shrink-0"
+                        />
+                        <div>
+                          <div className="text-xs font-black text-white">{method.name}</div>
+                          <span
+                            className={`text-[10px] font-bold ${
+                              method.enabled ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            {method.enabled ? 'Active for Users' : 'Turned Off'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center space-x-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleToggleWithdrawalMethodEnabled(method)}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border flex items-center space-x-1 transition-colors ${
+                            method.enabled
+                              ? 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border-rose-500/30'
+                              : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border-emerald-500/30'
+                          }`}
+                        >
+                          <Power className="w-3 h-3" />
+                          <span>{method.enabled ? 'Turn Off' : 'Turn On'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleSaveSingleWithdrawalMethod(method)}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-bold flex items-center space-x-1 transition-colors"
+                        >
+                          <Save className="w-3 h-3" />
+                          <span>{isBusy ? 'Saving...' : 'Save'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-400 block">
+                          Min Limit (৳ BDT)
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={method.minWithdrawal}
+                          onChange={(e) =>
+                            updateWithdrawalMethodRow(method.id, {
+                              minWithdrawal: parseFloat(e.target.value) || 0
+                            })
+                          }
+                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-400 tabular-nums focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-400 block">
+                          Charge (%)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="50"
+                          step="0.1"
+                          value={method.feePercent}
+                          onChange={(e) =>
+                            updateWithdrawalMethodRow(method.id, {
+                              feePercent: parseFloat(e.target.value) || 0
+                            })
+                          }
+                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-bold text-amber-400 tabular-nums focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-400 block">
+                          Est. Time
+                        </label>
+                        <input
+                          type="text"
+                          value={method.estimatedTime}
+                          onChange={(e) =>
+                            updateWithdrawalMethodRow(method.id, { estimatedTime: e.target.value })
+                          }
+                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-200 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -1426,16 +1936,24 @@ export const AdminFinancials: React.FC = () => {
       {approveWthId && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <h3 className="text-sm font-black text-emerald-400">Approve & Release BEP-20 Payout</h3>
+            <h3 className="text-sm font-black text-emerald-400">
+              Approve &amp; Release {selectedApproveWithdrawal?.network || 'USDT'} Payout
+            </h3>
             <p className="text-xs text-slate-300">
-              Enter the blockchain transaction hash from your wallet, or use the auto-generated BEP-20 transaction hash.
+              Enter the payout transaction reference (TrxID) after releasing funds to the recipient&apos;s account.
             </p>
             {selectedApproveWithdrawal && (
               <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-1.5">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-slate-400">User Target Address</span>
+                  <span className="font-bold text-slate-400">
+                    Recipient ({selectedApproveWithdrawal.network})
+                  </span>
                   <span className="font-bold text-emerald-400 tabular-nums">
-                    Net: ${selectedApproveWithdrawal.finalAmount.toFixed(2)} USDT
+                    Net:{' '}
+                    {selectedApproveWithdrawal.currency === 'BDT' ||
+                    typeof selectedApproveWithdrawal.finalAmountBdt === 'number'
+                      ? `৳${Number(selectedApproveWithdrawal.finalAmountBdt ?? 0).toFixed(2)} BDT`
+                      : `$${selectedApproveWithdrawal.finalAmount.toFixed(2)} USDT`}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -1470,7 +1988,7 @@ export const AdminFinancials: React.FC = () => {
             )}
             <div>
               <label className="text-[11px] font-bold text-slate-400 block mb-1">
-                Broadcast TxHash:
+                Payout TrxID / Reference:
               </label>
               <input
                 type="text"

@@ -13,6 +13,7 @@ import {
 } from '../PaymentMethodLogos';
 import { PaymentMethodBadge, CompanyLicenseDocument } from '../../types';
 import { CountrySelector, CountryFlag, getCountryByCode } from '../CountrySelector';
+import { LanguageToggle } from '../LanguageToggle';
 import {
   User as UserIcon,
   Moon,
@@ -76,7 +77,9 @@ export const MobileProfile: React.FC = () => {
     userTransactions,
     userOrders,
     refreshAllData,
-    openProfileAdminPanel
+    openProfileAdminPanel,
+    t,
+    tr
   } = useApp();
 
   const [copiedId, setCopiedId] = useState(false);
@@ -404,7 +407,7 @@ export const MobileProfile: React.FC = () => {
                   value={currentUser.country}
                   onChange={handleSelectCountry}
                   disabled={isSavingCountry}
-                  label="Country / Region"
+                  label={t.profile.countryRegion}
                   compact
                 />
               </div>
@@ -418,10 +421,10 @@ export const MobileProfile: React.FC = () => {
               <div className="flex-1 min-w-0 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-extrabold text-white truncate">
-                    Colorful V-Badge ($2,000+ Volume)
+                    {t.profile.vBadgeTitle}
                   </span>
                   <span className={`text-[10px] font-bold shrink-0 ${hasVolumeVBadge ? 'text-emerald-400' : 'text-amber-400'}`}>
-                    {hasVolumeVBadge ? 'Unlocked' : 'Auto-Locked'}
+                    {hasVolumeVBadge ? t.profile.unlocked : t.profile.autoLocked}
                   </span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
@@ -431,11 +434,11 @@ export const MobileProfile: React.FC = () => {
                   />
                 </div>
                 <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
-                  <span>Total Volume: ${currentTxVolume.toFixed(2)}</span>
+                  <span>{t.profile.totalVolume}: ${currentTxVolume.toFixed(2)}</span>
                   <span>
                     {hasVolumeVBadge
-                      ? 'Auto-attached next to name'
-                      : `$${vBadgeRemaining.toFixed(2)} remaining`}
+                      ? t.profile.autoAttached
+                      : tr(`$${vBadgeRemaining.toFixed(2)} remaining`, `আরও $${vBadgeRemaining.toFixed(2)} বাকি`)}
                   </span>
                 </div>
               </div>
@@ -447,7 +450,7 @@ export const MobileProfile: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-slate-300 flex items-center space-x-1.5">
                     <Wallet className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span>Payment Methods & Contact Links</span>
+                    <span>{t.profile.paymentContacts}</span>
                   </span>
                   <button
                     type="button"
@@ -461,7 +464,7 @@ export const MobileProfile: React.FC = () => {
                     className="min-h-[36px] px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 text-[10px] font-bold flex items-center space-x-1 transition-colors"
                   >
                     <SlidersHorizontal className="w-3 h-3" />
-                    <span>{showInlineBadgePicker ? 'Done' : 'Customize'}</span>
+                    <span>{showInlineBadgePicker ? t.profile.done : t.profile.customize}</span>
                   </button>
                 </div>
 
@@ -482,7 +485,10 @@ export const MobileProfile: React.FC = () => {
                   </div>
                 ) : (
                   <p className="text-[10px] text-slate-400">
-                    Tap &ldquo;Customize&rdquo; to display bKash, Nagad, Crypto logos and WhatsApp / Telegram direct message links.
+                    {tr(
+                      'Tap "Customize" to display bKash, Nagad, Crypto logos and WhatsApp / Telegram direct message links.',
+                      'বিকাশ, নগদ, ক্রিপ্টো লোগো এবং হোয়াটসঅ্যাপ / টেলিগ্রাম লিংক দেখাতে "কাস্টমাইজ" চাপুন।'
+                    )}
                   </p>
                 )}
 
@@ -577,15 +583,15 @@ export const MobileProfile: React.FC = () => {
         ) : (
           <div className="text-center py-4 space-y-2">
             <UserIcon className="w-12 h-12 text-slate-600 mx-auto" />
-            <h3 className="text-sm font-bold text-white">Not Signed In</h3>
+            <h3 className="text-sm font-bold text-white">{t.profile.notSignedIn}</h3>
             <p className="text-xs text-slate-400">
-              Sign in with Google or your account credentials to view your profile and balances.
+              {t.profile.notSignedInDesc}
             </p>
             <button
               onClick={() => setIsAuthModalOpen(true)}
               className="mt-2 px-4 py-2 bg-amber-500 text-slate-950 font-bold text-xs rounded-xl shadow-md"
             >
-              Sign In / Register
+              {t.profile.signInRegister}
             </button>
           </div>
         )}
@@ -594,21 +600,21 @@ export const MobileProfile: React.FC = () => {
         {currentUser && (
           <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-800">
             <div className="bg-slate-950/80 rounded-xl p-2 text-center border border-slate-800">
-              <span className="text-[10px] text-slate-400 block font-medium">Available</span>
+              <span className="text-[10px] text-slate-400 block font-medium">{t.profile.available}</span>
               <span className="text-xs font-black text-amber-400">
                 ${currentUser.balance.toFixed(2)}
               </span>
             </div>
 
             <div className="bg-slate-950/80 rounded-xl p-2 text-center border border-slate-800">
-              <span className="text-[10px] text-slate-400 block font-medium">Earned</span>
+              <span className="text-[10px] text-slate-400 block font-medium">{t.profile.earned}</span>
               <span className="text-xs font-black text-emerald-400">
                 ${currentUser.totalEarned.toFixed(2)}
               </span>
             </div>
 
             <div className="bg-slate-950/80 rounded-xl p-2 text-center border border-slate-800">
-              <span className="text-[10px] text-slate-400 block font-medium">Referrals</span>
+              <span className="text-[10px] text-slate-400 block font-medium">{t.profile.referrals}</span>
               <span className="text-xs font-black text-purple-400">
                 {currentUser.referralCount || 0}
               </span>
@@ -637,7 +643,7 @@ export const MobileProfile: React.FC = () => {
                   <ArrowDownLeft className="w-3.5 h-3.5 stroke-[2.5]" />
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-400 block font-medium">Total In</span>
+                  <span className="text-[10px] text-slate-400 block font-medium">{t.profile.totalIn}</span>
                   <span className="text-xs font-black text-emerald-400">
                     +${totalMoneyIn.toFixed(2)}
                   </span>
@@ -659,7 +665,7 @@ export const MobileProfile: React.FC = () => {
                   <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" />
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-400 block font-medium">Total Out</span>
+                  <span className="text-[10px] text-slate-400 block font-medium">{t.profile.totalOut}</span>
                   <span className="text-xs font-black text-rose-400">
                     -${totalMoneyOut.toFixed(2)}
                   </span>
@@ -680,15 +686,15 @@ export const MobileProfile: React.FC = () => {
               </div>
               <div className="text-left">
                 <div className="text-xs font-bold text-slate-100 group-hover:text-amber-300 transition-colors">
-                  Transaction History
+                  {t.profile.transactionHistory}
                 </div>
                 <div className="text-[10px] text-slate-400">
-                  View detailed list of deposits, withdrawals, and expenses
+                  {t.profile.transactionHistoryDesc}
                 </div>
               </div>
             </div>
             <div className="flex items-center space-x-1 text-amber-400 text-[11px] font-bold">
-              <span>Open</span>
+              <span>{t.profile.open}</span>
               <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
             </div>
           </button>
@@ -711,12 +717,12 @@ export const MobileProfile: React.FC = () => {
             <div className="min-w-0">
               <div className="flex items-center space-x-1.5">
                 <span className="text-xs font-black text-white truncate">
-                  Admin Panel
+                  {t.profile.adminPanel}
                 </span>
                 <VerifiedBadge variant="colorful" size="sm" />
               </div>
               <div className="text-[10px] text-amber-300 font-medium truncate">
-                Verified Account — Manage directly inside the app
+                {t.profile.adminPanelDesc}
               </div>
             </div>
           </div>
@@ -735,8 +741,8 @@ export const MobileProfile: React.FC = () => {
               <Package className="w-4 h-4" />
             </div>
             <div>
-              <div className="text-xs font-bold text-white">My Purchased Orders</div>
-              <div className="text-[10px] text-slate-400">Manage cloud nodes & digital products</div>
+              <div className="text-xs font-bold text-white">{t.profile.myPurchasedOrders}</div>
+              <div className="text-[10px] text-slate-400">{t.profile.myPurchasedOrdersDesc}</div>
             </div>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-500" />
@@ -751,8 +757,13 @@ export const MobileProfile: React.FC = () => {
               <Users className="w-4 h-4" />
             </div>
             <div>
-              <div className="text-xs font-bold text-white">Referral Network & Links</div>
-              <div className="text-[10px] text-slate-400">Earn {settings?.referralCommissionPercent || 10}% commission per friend</div>
+              <div className="text-xs font-bold text-white">{t.profile.referralNetworkLinks}</div>
+              <div className="text-[10px] text-slate-400">
+                {tr(
+                  `Earn ${settings?.referralCommissionPercent || 10}% commission per friend`,
+                  `প্রতি বন্ধুর জন্য ${settings?.referralCommissionPercent || 10}% কমিশন আয় করুন`
+                )}
+              </div>
             </div>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-500" />
@@ -769,15 +780,15 @@ export const MobileProfile: React.FC = () => {
             </div>
             <div className="min-w-0">
               <div className="flex items-center space-x-1.5">
-                <span className="text-xs font-bold text-white truncate">Company License &amp; Info</span>
+                <span className="text-xs font-bold text-white truncate">{t.profile.companyLicenseInfo}</span>
                 {(settings?.companyInfo?.licenses?.length || 0) > 0 && (
                   <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
-                    {settings?.companyInfo?.licenses?.length} Docs
+                    {settings?.companyInfo?.licenses?.length} {t.profile.docs}
                   </span>
                 )}
               </div>
               <div className="text-[10px] text-slate-400 truncate">
-                Registration details, corporate credentials &amp; licenses
+                {t.profile.companyLicenseInfoDesc}
               </div>
             </div>
           </div>
@@ -798,8 +809,8 @@ export const MobileProfile: React.FC = () => {
               <MessageCircle className="w-4 h-4" />
             </div>
             <div>
-              <div className="text-xs font-bold text-white">Official WhatsApp Support</div>
-              <div className="text-[10px] text-emerald-400">Connect with customer support agent</div>
+              <div className="text-xs font-bold text-white">{t.profile.officialWhatsapp}</div>
+              <div className="text-[10px] text-emerald-400">{t.profile.officialWhatsappDesc}</div>
             </div>
           </div>
           <ExternalLink className="w-4 h-4 text-slate-500" />
@@ -816,37 +827,46 @@ export const MobileProfile: React.FC = () => {
               <Send className="w-4 h-4 -rotate-12" />
             </div>
             <div>
-              <div className="text-xs font-bold text-white">Official Telegram Community</div>
-              <div className="text-[10px] text-sky-400">Global discussion & announcement channel</div>
+              <div className="text-xs font-bold text-white">{t.profile.officialTelegram}</div>
+              <div className="text-[10px] text-sky-400">{t.profile.officialTelegramDesc}</div>
             </div>
           </div>
           <ExternalLink className="w-4 h-4 text-slate-500" />
         </a>
       </div>
 
-      {/* 4. SETTINGS & ADMIN ACCOUNT SWITCHER */}
+      {/* 4. SETTINGS, LANGUAGE SWITCHER & ADMIN ACCOUNT SWITCHER */}
       <div className="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-3 shadow-md">
+        {/* Language Switcher Row */}
+        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
+          <div className="flex items-center space-x-2 text-xs font-bold text-slate-200 min-w-0">
+            <Globe className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="truncate">{t.profile.appLanguage}</span>
+          </div>
+          <LanguageToggle />
+        </div>
+
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2 text-xs font-bold text-slate-300">
             {theme === 'dark' ? <Moon className="w-4 h-4 text-amber-400" /> : <Sun className="w-4 h-4 text-amber-400" />}
-            <span>Interface Theme</span>
+            <span>{t.profile.interfaceTheme}</span>
           </div>
           <button
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             className="px-3 py-1 bg-slate-800 text-xs font-bold rounded-lg text-slate-300 hover:text-white"
           >
-            {theme === 'dark' ? 'Dark Mode' : 'Light Mode'}
+            {theme === 'dark' ? t.profile.darkMode : t.profile.lightMode}
           </button>
         </div>
 
         {(currentUser?.isVerified || currentUser?.role === 'admin') && (
           <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-            <span className="text-xs text-slate-400 font-medium">Quick Switch Test User:</span>
+            <span className="text-xs text-slate-400 font-medium">{t.profile.quickSwitchUser}</span>
             <button
               onClick={() => setShowSwitchModal(true)}
               className="px-2.5 py-1 text-xs font-bold bg-slate-800 hover:bg-slate-700 text-amber-400 rounded-lg border border-slate-700"
             >
-              Select Demo Account
+              {t.profile.selectDemoAccount}
             </button>
           </div>
         )}
@@ -858,7 +878,7 @@ export const MobileProfile: React.FC = () => {
               className="w-full py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-xs font-bold flex items-center justify-center space-x-1.5 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Log Out of Mobile App</span>
+              <span>{t.profile.logoutApp}</span>
             </button>
           </div>
         )}
@@ -873,7 +893,7 @@ export const MobileProfile: React.FC = () => {
               <div className="flex items-center space-x-2">
                 <Edit3 className="w-4 h-4 text-amber-400" />
                 <h3 className="text-sm font-black text-white">
-                  Edit Profile
+                  {t.profile.editProfile}
                 </h3>
               </div>
               <button
@@ -897,7 +917,7 @@ export const MobileProfile: React.FC = () => {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     className="absolute -bottom-1 -right-1 w-7 h-7 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg transition-transform hover:scale-105"
-                    title="Upload Photo from Device"
+                    title={t.profile.uploadFromDevice}
                   >
                     <Camera className="w-3.5 h-3.5" />
                   </button>
@@ -905,10 +925,10 @@ export const MobileProfile: React.FC = () => {
 
                 <div className="text-center">
                   <span className="text-[11px] font-bold text-white block">
-                    Change Profile Photo
+                    {t.profile.changeProfilePhoto}
                   </span>
                   <span className="text-[10px] text-slate-400">
-                    Upload a photo from your device or choose an avatar below
+                    {t.profile.uploadPhotoHint}
                   </span>
                 </div>
 
@@ -927,14 +947,14 @@ export const MobileProfile: React.FC = () => {
                   className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-200 text-xs font-bold border border-slate-700 flex items-center space-x-1.5 transition-colors"
                 >
                   <Upload className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Upload Photo from Gallery / Device</span>
+                  <span>{t.profile.uploadFromDevice}</span>
                 </button>
               </div>
 
               {/* Preset Avatars Selection */}
               <div className="space-y-1.5">
                 <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                  Or choose a preset avatar:
+                  {t.profile.presetAvatarLabel}
                 </label>
                 <div className="grid grid-cols-4 gap-2">
                   {PRESET_AVATARS.map((preset, idx) => (
@@ -961,14 +981,14 @@ export const MobileProfile: React.FC = () => {
               {/* Name Input */}
               <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-300 block">
-                  Full Name:
+                  {t.profile.fullNameLabel}
                 </label>
                 <input
                   type="text"
                   required
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
-                  placeholder="Enter your full name..."
+                  placeholder={t.auth.fullNamePlaceholder}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
                 />
               </div>
@@ -978,7 +998,7 @@ export const MobileProfile: React.FC = () => {
                 <CountrySelector
                   value={editCountry}
                   onChange={setEditCountry}
-                  label="Country / Region"
+                  label={t.profile.countryRegion}
                   compact
                 />
               )}
@@ -986,7 +1006,7 @@ export const MobileProfile: React.FC = () => {
               {/* Custom Image URL fallback */}
               <div className="space-y-1">
                 <label className="text-[10px] font-bold text-slate-400 block">
-                  Direct Image URL:
+                  {t.profile.directImageUrl}
                 </label>
                 <input
                   type="text"
@@ -1003,7 +1023,7 @@ export const MobileProfile: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold text-white flex items-center space-x-1.5">
                       <Wallet className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span>Show Payment Method Logos on Profile</span>
+                      <span>{tr('Show Payment Method Logos on Profile', 'প্রোফাইলে পেমেন্ট মাধ্যমের লোগো দেখান')}</span>
                     </span>
                   </div>
                   <div className="space-y-2.5">
@@ -1048,7 +1068,7 @@ export const MobileProfile: React.FC = () => {
                   {/* WhatsApp & Telegram Direct Contact Inputs */}
                   <div className="pt-2.5 border-t border-slate-800 space-y-2">
                     <span className="text-[11px] font-bold text-white block">
-                      WhatsApp & Telegram Links (Direct Messaging)
+                      {tr('WhatsApp & Telegram Links (Direct Messaging)', 'হোয়াটসঅ্যাপ ও টেলিগ্রাম লিংক (সরাসরি মেসেজিং)')}
                     </span>
                     <div className="flex items-center space-x-2">
                       <WhatsappOfficialSvg className="w-6 h-6 shrink-0" />
@@ -1056,7 +1076,7 @@ export const MobileProfile: React.FC = () => {
                         type="text"
                         value={editWhatsapp}
                         onChange={(e) => setEditWhatsapp(e.target.value)}
-                        placeholder="WhatsApp number (+88017XXXXXXXX)"
+                        placeholder={tr('WhatsApp number (+88017XXXXXXXX)', 'হোয়াটসঅ্যাপ নম্বর (+88017XXXXXXXX)')}
                         className="flex-1 min-h-[40px] bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500 font-mono"
                       />
                     </div>
@@ -1066,7 +1086,7 @@ export const MobileProfile: React.FC = () => {
                         type="text"
                         value={editTelegram}
                         onChange={(e) => setEditTelegram(e.target.value)}
-                        placeholder="Telegram (@username or https://t.me/...)"
+                        placeholder={tr('Telegram (@username or https://t.me/...)', 'টেলিগ্রাম (@username অথবা https://t.me/...)')}
                         className="flex-1 min-h-[40px] bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500 font-mono"
                       />
                     </div>
@@ -1081,14 +1101,14 @@ export const MobileProfile: React.FC = () => {
                   onClick={() => setShowEditModal(false)}
                   className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs rounded-xl"
                 >
-                  Cancel
+                  {t.products.cancel}
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingProfile}
                   className="flex-1 py-2 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black text-xs rounded-xl shadow-lg shadow-amber-500/20 disabled:opacity-50"
                 >
-                  {isSavingProfile ? 'Saving...' : 'Save Changes'}
+                  {isSavingProfile ? t.profile.saving : t.profile.saveChanges}
                 </button>
               </div>
             </form>

@@ -16,15 +16,32 @@ import {
   NotificationLog,
   PaymentMethodBadge,
   DepositNetworkConfig,
+  WithdrawalMethodConfig,
   VerifiedAgent,
-  ReferralTrackingStats
+  ReferralTrackingStats,
+  OrderPaymentMode,
+  OrderShippingInfo,
+  ProductComment
 } from '../types';
-import { apiFetch, isCapacitorNative, hasRemoteApiBase, getRemoteApiBaseUrl } from '../utils/apiTransport';
+import {
+  apiFetch,
+  isCapacitorNative,
+  getRemoteApiBaseUrl,
+  probeOnlineApiBaseUrl,
+  isUsingLocalNativeBackend
+} from '../utils/apiTransport';
 import {
   extractReferralCodeFromLocation,
   normalizeReferralCodeInput,
   setCachedPublicAppUrl
 } from '../utils/publicUrl';
+import {
+  AppLanguage,
+  AppStrings,
+  TRANSLATIONS,
+  loadStoredLanguage,
+  persistLanguage
+} from '../utils/i18n';
 
 async function parseJsonSafe(res: Response): Promise<any> {
   const text = await res.text();
@@ -68,6 +85,7 @@ interface Toast {
 interface AppContextType {
   currentUser: User | null;
   setCurrentUser: (user: User | null) => void;
+  isAuthChecking: boolean;
   isAdmin: boolean;
   setIsAdmin: (val: boolean) => void;
   adminToken: string | null;
@@ -83,12 +101,18 @@ interface AppContextType {
   setDeviceFrame: (val: boolean) => void;
   theme: 'dark' | 'light';
   setTheme: (theme: 'dark' | 'light') => void;
+  language: AppLanguage;
+  setLanguage: (lang: AppLanguage) => void;
+  toggleLanguage: () => void;
+  t: AppStrings;
+  tr: (en: string, bn: string) => string;
 
   // Data
   settings: SystemSettings | null;
   banners: Banner[];
   videoBanners: VideoBanner[];
   products: Product[];
+  productComments: ProductComment[];
   userOrders: Order[];
   userDeposits: DepositRequest[];
   userWithdrawals: WithdrawalRequest[];
@@ -137,9 +161,9 @@ interface AppContextType {
   refreshAllData: () => Promise<void>;
   fetchVerifiedAgents: () => Promise<void>;
   addToast: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
-  loginUser: (email: string, password?: string) => Promise<boolean>;
-  googleSignIn: (userData: { email: string; name: string; avatar?: string; referralCode?: string }) => Promise<boolean>;
-  registerUser: (data: { name: string; email: string; password?: string; referralCode?: string }) => Promise<boolean>;
+  loginUser: (email: string, password?: string) => Promise<{ success: boolean; error?: string }>;
+  googleSignIn: (userData: { email: string; name: string; avatar?: string; referralCode?: string }) => Promise<{ success: boolean; error?: string }>;
+  registerUser: (data: { name: string; email: string; password?: string; referralCode?: string }) => Promise<{ success: boolean; error?: string }>;
   logoutUser: () => void;
   adminLogin: (password: string, email?: string) => Promise<boolean>;
   adminLogout: () => void;
@@ -147,9 +171,24 @@ interface AppContextType {
   switchDemoUser: (userId: string) => Promise<void>;
 
   // Operations
-  buyProduct: (productId: string) => Promise<{ success: boolean; error?: string }>;
+  buyProduct: (
+    productId: string,
+    options: {
+      paymentMode: OrderPaymentMode;
+      shippingInfo: OrderShippingInfo;
+      quantity?: number;
+      selectedOptions?: Record<string, string>;
+    }
+  ) => Promise<{ success: boolean; error?: string }>;
+  fetchProductComments: (productId?: string) => Promise<void>;
+  addProductComment: (
+    productId: string,
+    comment: string,
+    rating?: number
+  ) => Promise<{ success: boolean; error?: string; comment?: ProductComment }>;
+  deleteProductComment: (commentId: string) => Promise<boolean>;
   submitDeposit: (amount: number, txHash: string, network?: string) => Promise<{ success: boolean; error?: string }>;
-  submitWithdrawal: (amount: number, toAddress: string) => Promise<{ success: boolean; error?: string }>;
+  submitWithdrawal: (amount: number, toAddress: string, methodId?: string) => Promise<{ success: boolean; error?: string }>;
   claimReward: (taskId: string) => Promise<{ success: boolean; error?: string; reward?: number }>;
   claimProductDailyReward: (orderId: string) => Promise<{ success: boolean; error?: string; reward?: number }>;
   updateProfile: (data: {
@@ -174,6 +213,14 @@ interface AppContextType {
   markNotificationsRead: () => void;
 
   // Admin Operations
+  createVerifiedUser: (data: {
+    name: string;
+    email: string;
+    password: string;
+    country?: string;
+    customUserId?: string;
+    isVerified?: boolean;
+  }) => Promise<{ success: boolean; error?: string; user?: User }>;
   updateUserStatus: (userId: string, status: 'active' | 'suspended' | 'banned', reason?: string) => Promise<void>;
   toggleUserVerified: (userId: string, isVerified: boolean) => Promise<void>;
   updateVerifiedUserId: (currentUserId: string, newUserId: string) => Promise<boolean>;
@@ -181,12 +228,18 @@ interface AppContextType {
   rejectDeposit: (id: string, reason: string) => Promise<void>;
   approveWithdrawal: (id: string, txHash?: string, notes?: string) => Promise<void>;
   rejectWithdrawal: (id: string, reason: string) => Promise<void>;
-  saveProduct: (product: Partial<Product>) => Promise<void>;
+  saveProduct: (
+    product: Omit<Partial<Product>, 'deliveryCharge' | 'originalPrice'> & {
+      deliveryCharge?: number | null;
+      originalPrice?: number | null;
+    }
+  ) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
   updateSettings: (settings: Partial<SystemSettings>) => Promise<boolean>;
   addDepositMarket: (market: Partial<DepositNetworkConfig>) => Promise<boolean>;
   updateDepositMarket: (marketId: string, patch: Partial<DepositNetworkConfig>) => Promise<boolean>;
   deleteDepositMarket: (marketId: string) => Promise<boolean>;
+  updateWithdrawalMethod: (methodId: string, patch: Partial<WithdrawalMethodConfig>) => Promise<boolean>;
   updateBanners: (banners: Banner[]) => Promise<void>;
   updateVideoBanners: (videos: VideoBanner[]) => Promise<void>;
 
@@ -215,8 +268,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [deviceFrame, setDeviceFrame] = useState<boolean>(true);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [language, setLanguageState] = useState<AppLanguage>(() => {
+    const initial = loadStoredLanguage();
+    persistLanguage(initial);
+    return initial;
+  });
   const [realtimeConnected, setRealtimeConnected] = useState<boolean>(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
   const [referralLandingCode, setReferralLandingCode] = useState<string | null>(() => {
@@ -245,6 +304,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [banners, setBanners] = useState<Banner[]>([]);
   const [videoBanners, setVideoBanners] = useState<VideoBanner[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [productComments, setProductComments] = useState<ProductComment[]>([]);
   const [userOrders, setUserOrders] = useState<Order[]>([]);
   const [userDeposits, setUserDeposits] = useState<DepositRequest[]>([]);
   const [userWithdrawals, setUserWithdrawals] = useState<WithdrawalRequest[]>([]);
@@ -329,6 +389,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     } catch (e) {
       console.error('Failed to fetch products:', e);
+    }
+  }, []);
+
+  // Fetch Product Comments
+  const fetchProductComments = useCallback(async (productId?: string) => {
+    try {
+      const url = productId
+        ? `/api/products/${encodeURIComponent(productId)}/comments`
+        : '/api/products/comments';
+      const res = await apiFetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        const incoming: ProductComment[] = Array.isArray(data.comments) ? data.comments : [];
+        if (productId) {
+          setProductComments((prev) => [
+            ...incoming,
+            ...prev.filter((c) => c.productId !== productId)
+          ]);
+        } else {
+          setProductComments(incoming);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to fetch product comments:', e);
     }
   }, []);
 
@@ -469,34 +553,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const refreshAllData = useCallback(async () => {
-    await Promise.all([fetchPublicData(), fetchProducts(), fetchPublicFeed(), fetchDemoUsers(), fetchVerifiedAgents()]);
+    await Promise.all([
+      fetchPublicData(),
+      fetchProducts(),
+      fetchProductComments(),
+      fetchPublicFeed(),
+      fetchDemoUsers(),
+      fetchVerifiedAgents()
+    ]);
     if (currentUser?.id) {
       await fetchUserData(currentUser.id);
     }
     if (isAdmin && adminToken) {
       await fetchAdminData(adminToken);
     }
-  }, [fetchPublicData, fetchProducts, fetchPublicFeed, fetchDemoUsers, fetchVerifiedAgents, fetchUserData, currentUser?.id, isAdmin, adminToken, fetchAdminData]);
+  }, [fetchPublicData, fetchProducts, fetchProductComments, fetchPublicFeed, fetchDemoUsers, fetchVerifiedAgents, fetchUserData, currentUser?.id, isAdmin, adminToken, fetchAdminData]);
 
   // Initial Load: check demo user, capture ?ref= invite link, & validate admin token
   useEffect(() => {
     const init = async () => {
-      await Promise.all([fetchPublicData(), fetchProducts(), fetchPublicFeed(), fetchDemoUsers(), fetchVerifiedAgents()]);
-
-      // Fetch baseline tasks list
-      try {
-        const taskRes = await apiFetch('/api/rewards/tasks');
-        if (taskRes.ok) {
-          const tData = await taskRes.json();
-          if (tData.tasks) setUserTasks(tData.tasks);
-        }
-      } catch {
-        // ignore
-      }
-
       const isAdminPath = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
 
-      // Capture ?ref=CODE or /invite/CODE /r/CODE invitation links
+      // Capture ?ref=CODE or /invite/CODE /r/CODE invitation links immediately
       if (!isAdminPath && typeof window !== 'undefined') {
         const cleanRef = extractReferralCodeFromLocation();
         if (cleanRef) {
@@ -534,39 +612,72 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
-      // Restore persisted signed-in user session (respect explicit logout across restarts)
-      const isLoggedOut = typeof window !== 'undefined' && localStorage.getItem('ceg_logged_out') === '1';
-      if (!isLoggedOut) {
-        const savedUserId = typeof window !== 'undefined' ? localStorage.getItem('ceg_current_user_id') : null;
-        const targetId = savedUserId && savedUserId.trim() ? savedUserId.trim() : 'CEG-882941';
+      // Probe online backend first when running inside native APK, then run session restore + public data in parallel
+      if (isCapacitorNative()) {
+        await probeOnlineApiBaseUrl().catch(() => '');
+        if (isUsingLocalNativeBackend()) {
+          setRealtimeConnected(true);
+        }
+      }
+
+      const restoreSession = async () => {
         try {
-          let res = await apiFetch(`/api/user/${encodeURIComponent(targetId)}`);
-          if (!res.ok && targetId !== 'CEG-882941') {
-            res = await apiFetch('/api/user/CEG-882941');
-          }
-          if (res.ok) {
-            const data = await parseJsonSafe(res);
-            if (data.user) {
-              setCurrentUser(data.user);
-              persistUserSession(data.user.id);
-              await fetchUserData(data.user.id);
-              if (isAdminPath) {
-                setActiveMobileTab('profile');
-                if (data.user?.isVerified) {
-                  setIsProfileAdminOpen(true);
-                } else {
-                  addToast('Admin Panel is restricted to verified accounts only!', 'warning');
+          const isLoggedOut = typeof window !== 'undefined' && localStorage.getItem('ceg_logged_out') === '1';
+          const savedUserId = typeof window !== 'undefined' ? localStorage.getItem('ceg_current_user_id') : null;
+          if (!isLoggedOut && savedUserId && savedUserId.trim()) {
+            const targetId = savedUserId.trim();
+            const res = await apiFetch(`/api/user/${encodeURIComponent(targetId)}`);
+            if (res.ok) {
+              const data = await parseJsonSafe(res);
+              if (data.user) {
+                setCurrentUser(data.user);
+                persistUserSession(data.user.id);
+                await fetchUserData(data.user.id);
+                if (isAdminPath) {
+                  setActiveMobileTab('profile');
+                  if (data.user?.isVerified) {
+                    setIsProfileAdminOpen(true);
+                  } else {
+                    addToast('Admin Panel is restricted to verified accounts only!', 'warning');
+                  }
                 }
               }
+            } else if (res.status === 404) {
+              persistUserSession(null);
             }
           }
         } catch (e) {
           console.error('Could not load persisted user:', e);
+        } finally {
+          setIsAuthChecking(false);
         }
-      }
+      };
+
+      const fetchInitialTasks = async () => {
+        try {
+          const taskRes = await apiFetch('/api/rewards/tasks');
+          if (taskRes.ok) {
+            const tData = await taskRes.json();
+            if (tData.tasks) setUserTasks(tData.tasks);
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      await Promise.all([
+        restoreSession(),
+        fetchPublicData(),
+        fetchProducts(),
+        fetchProductComments(),
+        fetchPublicFeed(),
+        fetchDemoUsers(),
+        fetchVerifiedAgents(),
+        fetchInitialTasks()
+      ]);
     };
     init();
-  }, [fetchPublicData, fetchProducts, fetchPublicFeed, fetchDemoUsers, fetchVerifiedAgents, fetchUserData, addToast]);
+  }, [fetchPublicData, fetchProducts, fetchProductComments, fetchPublicFeed, fetchDemoUsers, fetchVerifiedAgents, fetchUserData, addToast]);
 
   // Auto-lock Admin Panel if user logs out or loses verified status
   useEffect(() => {
@@ -813,8 +924,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   }
                 : prev
             );
+            const wthLabel = withdrawal.currency === 'BDT' && withdrawal.amountBdt
+              ? `৳${Number(withdrawal.amountBdt).toFixed(0)} BDT (${withdrawal.network || 'BDT'})`
+              : `$${Number(withdrawal.amount || 0).toFixed(2)} USDT`;
             notify(
-              `New Withdrawal: $${Number(withdrawal.amount || 0).toFixed(2)} USDT requested by ${withdrawal.userName || withdrawal.userId}`,
+              `New Withdrawal: ${wthLabel} requested by ${withdrawal.userName || withdrawal.userId}`,
               'info'
             );
             fetchAdminDataRef.current();
@@ -825,7 +939,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const { withdrawal, user } = payload || {};
           if (activeUser && withdrawal && activeUser.id === withdrawal.userId) {
             if (withdrawal.status === 'approved') {
-              notify(`Withdrawal of $${withdrawal.amount} USDT processed successfully on BEP-20!`, 'success');
+              const paidLabel = withdrawal.currency === 'BDT' && withdrawal.finalAmountBdt
+                ? `৳${Number(withdrawal.finalAmountBdt).toFixed(2)} BDT`
+                : `$${withdrawal.amount} USDT`;
+              notify(
+                `Withdrawal of ${paidLabel} processed successfully (${withdrawal.network || 'Payout'})!`,
+                'success'
+              );
             } else {
               notify(`Withdrawal Rejected: ${withdrawal.notes}. Funds refunded to balance.`, 'warning');
             }
@@ -845,6 +965,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         case 'product_updated': {
           fetchProductsRef.current();
           notify('Catalog updated in real time.', 'info');
+          break;
+        }
+        case 'product_comment_added': {
+          const cmt: ProductComment | undefined = payload;
+          if (cmt?.id) {
+            setProductComments((prev) => {
+              if (prev.some((c) => c.id === cmt.id)) return prev;
+              return [cmt, ...prev];
+            });
+          }
+          break;
+        }
+        case 'product_comment_deleted': {
+          const cid = payload?.commentId;
+          if (cid) {
+            setProductComments((prev) => prev.filter((c) => c.id !== cid));
+          }
           break;
         }
         case 'settings_updated': {
@@ -1048,27 +1185,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
 
-    const handleLocalEvent = (evt: Event) => {
-      const custom = evt as CustomEvent<{ event: string; data: any }>;
-      if (custom?.detail?.event) {
-        dispatchEventPayload(custom.detail.event, custom.detail.data);
-      }
-    };
-
-    if (typeof window !== 'undefined') {
-      window.addEventListener('ceg-local-event', handleLocalEvent);
-    }
-
-    const useLocalEngineOnly = isCapacitorNative() && !hasRemoteApiBase();
-    if (useLocalEngineOnly) {
-      setRealtimeConnected(true);
-      return () => {
-        if (typeof window !== 'undefined') {
-          window.removeEventListener('ceg-local-event', handleLocalEvent);
-        }
-      };
-    }
-
     let eventSource: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let isDisposed = false;
@@ -1085,12 +1201,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'withdrawal_submitted',
       'withdrawal_updated',
       'product_updated',
+      'product_comment_added',
+      'product_comment_deleted',
       'settings_updated',
       'content_updated',
       'user_registered',
       'reward_claimed',
       'referral_bonus_earned',
       'referral_tracked',
+      'referral_bound',
       'order_created',
       'order_updated',
       'audit_log',
@@ -1100,13 +1219,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const connectSSE = () => {
       if (isDisposed) return;
+      if (isCapacitorNative() && isUsingLocalNativeBackend()) {
+        setRealtimeConnected(true);
+        return;
+      }
       if (eventSource) {
         eventSource.close();
         eventSource = null;
       }
 
       try {
-        const eventsUrl = `${getRemoteApiBaseUrl()}/api/events`;
+        const remoteBase = getRemoteApiBaseUrl();
+        const eventsUrl = remoteBase ? `${remoteBase}/api/events` : '/api/events';
         const es = new EventSource(eventsUrl);
         eventSource = es;
 
@@ -1134,12 +1258,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
 
         es.onerror = () => {
+          if (isCapacitorNative() && isUsingLocalNativeBackend()) {
+            setRealtimeConnected(true);
+            es.close();
+            return;
+          }
           setRealtimeConnected(false);
           if (es.readyState === EventSource.CLOSED && !isDisposed) {
             const delayMs = Math.min(15000, 1500 * Math.pow(2, retryAttempt));
             retryAttempt += 1;
             if (reconnectTimer) clearTimeout(reconnectTimer);
-            reconnectTimer = setTimeout(connectSSE, delayMs);
+            reconnectTimer = setTimeout(async () => {
+              if (isCapacitorNative()) {
+                await probeOnlineApiBaseUrl().catch(() => {});
+              }
+              connectSSE();
+            }, delayMs);
           }
         };
       } catch (e) {
@@ -1154,6 +1288,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     connectSSE();
 
+    const handleLocalEvent = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.event) {
+        dispatchEventPayload(detail.event, detail.data);
+      }
+    };
+
+    const handleTransportMode = (e: Event) => {
+      const mode = (e as CustomEvent)?.detail?.mode;
+      if (mode === 'local-fallback') {
+        setRealtimeConnected(true);
+      }
+    };
+
     const handleVisibilityOrOnline = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
@@ -1166,6 +1314,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (typeof window !== 'undefined') {
       window.addEventListener('online', handleVisibilityOrOnline);
+      window.addEventListener('ceg-local-event', handleLocalEvent);
+      window.addEventListener('ceg-transport-mode', handleTransportMode);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilityOrOnline);
@@ -1175,8 +1325,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isDisposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (typeof window !== 'undefined') {
-        window.removeEventListener('ceg-local-event', handleLocalEvent);
         window.removeEventListener('online', handleVisibilityOrOnline);
+        window.removeEventListener('ceg-local-event', handleLocalEvent);
+        window.removeEventListener('ceg-transport-mode', handleTransportMode);
       }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
@@ -1187,9 +1338,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  // Periodic polling fallback for resilience (faster 6s refresh when Admin Panel is active)
+  // Periodic polling fallback for resilience (faster 4s refresh when Admin Panel is active)
   useEffect(() => {
-    const intervalMs = isAdmin && adminToken ? 6000 : 12000;
+    const intervalMs = isAdmin && adminToken ? 4000 : 12000;
     const timer = setInterval(() => {
       if (currentUser?.id) {
         fetchUserData(currentUser.id);
@@ -1202,7 +1353,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [currentUser?.id, isAdmin, adminToken, fetchUserData, fetchAdminData]);
 
   // Auth Operations
-  const loginUser = async (email: string, password?: string): Promise<boolean> => {
+  const loginUser = async (email: string, password?: string): Promise<{ success: boolean; error?: string }> => {
     try {
       const res = await apiFetch('/api/auth/login', {
         method: 'POST',
@@ -1211,17 +1362,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await parseJsonSafe(res);
       if (!res.ok || !data.user) {
-        addToast(data.error || 'Sign in failed. Please check your email and password.', 'error');
-        return false;
+        const errMsg = data.error || 'Invalid email or password.';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
       }
       setCurrentUser(data.user);
       persistUserSession(data.user.id);
-      await fetchUserData(data.user.id);
+      await fetchUserData(data.user.id).catch(() => {});
       addToast(`Welcome back, ${data.user.name}!`, 'success');
-      return true;
+      return { success: true };
     } catch (err: any) {
-      addToast(err?.message || 'Sign in failed', 'error');
-      return false;
+      const errMsg = err?.message || 'Sign in failed';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
     }
   };
 
@@ -1383,7 +1536,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [currentUser, referralData]);
 
-  const googleSignIn = async (userData: { email: string; name: string; avatar?: string; referralCode?: string }): Promise<boolean> => {
+  const googleSignIn = async (userData: {
+    email: string;
+    name: string;
+    avatar?: string;
+    referralCode?: string;
+  }): Promise<{ success: boolean; error?: string }> => {
     try {
       const cleanRef = normalizeReferralCodeInput(userData.referralCode || pendingReferralCode || '') || undefined;
       const res = await apiFetch('/api/auth/google', {
@@ -1396,23 +1554,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await parseJsonSafe(res);
       if (!res.ok || !data.user) {
-        addToast(data.error || 'Google Sign-In failed', 'error');
-        return false;
+        const errMsg = data.error || 'Google Sign-In failed';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
       }
       clearPendingReferral();
       setCurrentUser(data.user);
       persistUserSession(data.user.id);
-      await fetchUserData(data.user.id);
-      await fetchDemoUsers();
+      await Promise.all([
+        fetchUserData(data.user.id).catch(() => {}),
+        fetchDemoUsers().catch(() => {})
+      ]);
       addToast(`Connected with Google as ${data.user.name}`, 'success');
-      return true;
+      return { success: true };
     } catch (err: any) {
-      addToast(err?.message || 'Google Sign-In error', 'error');
-      return false;
+      const errMsg = err?.message || 'Google Sign-In error';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
     }
   };
 
-  const registerUser = async (data: { name: string; email: string; password?: string; referralCode?: string }): Promise<boolean> => {
+  const registerUser = async (data: {
+    name: string;
+    email: string;
+    password?: string;
+    referralCode?: string;
+  }): Promise<{ success: boolean; error?: string }> => {
     try {
       const cleanRef = normalizeReferralCodeInput(data.referralCode || pendingReferralCode || '') || undefined;
       const res = await apiFetch('/api/auth/register', {
@@ -1425,25 +1592,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const result = await parseJsonSafe(res);
       if (!res.ok || !result.user) {
-        addToast(result.error || 'Registration failed', 'error');
-        return false;
+        const errMsg = result.error || 'Registration failed';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
       }
       clearPendingReferral();
       setCurrentUser(result.user);
       persistUserSession(result.user.id);
-      await fetchUserData(result.user.id);
-      await fetchDemoUsers();
+      await Promise.all([
+        fetchUserData(result.user.id).catch(() => {}),
+        fetchDemoUsers().catch(() => {})
+      ]);
       addToast('Registration complete! $1.00 USDT Welcome Bonus added.', 'success');
-      return true;
+      return { success: true };
     } catch (err: any) {
-      addToast(err?.message || 'Registration failed', 'error');
-      return false;
+      const errMsg = err?.message || 'Registration failed';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
     }
   };
 
   const logoutUser = () => {
     persistUserSession(null);
     setCurrentUser(null);
+    setIsProfileAdminOpen(false);
+    setIsAdmin(false);
+    setAdminToken(null);
     setUserOrders([]);
     setUserDeposits([]);
     setUserWithdrawals([]);
@@ -1544,7 +1718,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Mobile User Actions
-  const buyProduct = async (productId: string) => {
+  const buyProduct = async (
+    productId: string,
+    options: {
+      paymentMode: OrderPaymentMode;
+      shippingInfo: OrderShippingInfo;
+      quantity?: number;
+      selectedOptions?: Record<string, string>;
+    }
+  ) => {
     if (!currentUser) {
       setIsAuthModalOpen(true);
       return { success: false, error: 'Please log in' };
@@ -1553,19 +1735,83 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const res = await apiFetch('/api/products/buy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: currentUser.id, productId })
+        body: JSON.stringify({
+          userId: currentUser.id,
+          productId,
+          paymentMode: options.paymentMode,
+          shippingInfo: options.shippingInfo,
+          quantity: options.quantity ?? 1,
+          selectedOptions: options.selectedOptions
+        })
       });
       const data = await res.json();
       if (!res.ok) {
-        addToast(data.error || 'Purchase failed', 'error');
+        addToast(data.error || 'Order failed', 'error');
         return { success: false, error: data.error };
       }
-      await fetchUserData(currentUser.id);
-      addToast('Order placed successfully! Product activated.', 'success');
+      await Promise.all([fetchUserData(currentUser.id), fetchProducts()]);
+      addToast('Order placed successfully! Thank you for shopping with us.', 'success');
       return { success: true };
     } catch (err: any) {
-      addToast(err.message || 'Purchase error', 'error');
+      addToast(err.message || 'Order error', 'error');
       return { success: false, error: err.message };
+    }
+  };
+
+  const addProductComment = async (
+    productId: string,
+    comment: string,
+    rating = 5
+  ): Promise<{ success: boolean; error?: string; comment?: ProductComment }> => {
+    if (!currentUser) {
+      setIsAuthModalOpen(true);
+      return { success: false, error: 'Please sign in to post a comment.' };
+    }
+    try {
+      const res = await apiFetch(`/api/products/${encodeURIComponent(productId)}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: currentUser.id,
+          comment,
+          rating
+        })
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data.comment) {
+        const errMsg = data.error || 'Could not post comment';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+      const created = data.comment as ProductComment;
+      setProductComments((prev) => {
+        if (prev.some((c) => c.id === created.id)) return prev;
+        return [created, ...prev];
+      });
+      addToast('Your comment has been published!', 'success');
+      return { success: true, comment: created };
+    } catch (err: any) {
+      const errMsg = err?.message || 'Comment submission error';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
+  };
+
+  const deleteProductComment = async (commentId: string): Promise<boolean> => {
+    try {
+      const res = await apiFetch(`/api/admin/product-comments/${encodeURIComponent(commentId)}`, {
+        method: 'DELETE',
+        headers: getAdminHeaders()
+      });
+      if (res.ok) {
+        setProductComments((prev) => prev.filter((c) => c.id !== commentId));
+        addToast('Comment deleted.', 'info');
+        return true;
+      }
+      return false;
+    } catch (err: any) {
+      addToast(err?.message || 'Could not delete comment', 'error');
+      return false;
     }
   };
 
@@ -1594,7 +1840,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const submitWithdrawal = async (amount: number, toAddress: string) => {
+  const submitWithdrawal = async (amount: number, toAddress: string, methodId?: string) => {
     if (!currentUser) {
       setIsAuthModalOpen(true);
       return { success: false, error: 'Please log in' };
@@ -1603,7 +1849,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const res = await apiFetch('/api/withdrawals/submit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: currentUser.id, amount, toAddress })
+        body: JSON.stringify({ userId: currentUser.id, amount, toAddress, methodId })
       });
       const data = await res.json();
       if (!res.ok) {
@@ -1611,7 +1857,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: data.error };
       }
       await fetchUserData(currentUser.id);
-      addToast(`Withdrawal of $${amount} USDT submitted! Under review.`, 'success');
+      const label = data.withdrawal?.network || methodId || 'Mobile Banking';
+      const amtText = data.withdrawal?.amountBdt
+        ? `৳${Number(data.withdrawal.amountBdt).toFixed(0)} BDT`
+        : `৳${Number(amount).toFixed(0)} BDT`;
+      addToast(`Withdrawal of ${amtText} via ${label} submitted! Under Admin review.`, 'success');
       return { success: true };
     } catch (err: any) {
       addToast(err.message || 'Withdrawal error', 'error');
@@ -1832,6 +2082,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Admin Actions
+  const createVerifiedUser = async (data: {
+    name: string;
+    email: string;
+    password: string;
+    country?: string;
+    customUserId?: string;
+    isVerified?: boolean;
+  }): Promise<{ success: boolean; error?: string; user?: User }> => {
+    try {
+      const res = await apiFetch('/api/admin/users/create-verified', {
+        method: 'POST',
+        headers: getAdminHeaders(),
+        body: JSON.stringify(data)
+      });
+      const json = await parseJsonSafe(res);
+      if (!res.ok || !json.user) {
+        const errMsg = json?.error || 'Could not create verified user account';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+      const createdUser = json.user as User;
+      setAllUsers((prev) => {
+        if (prev.some((u) => u.id === createdUser.id)) return prev;
+        return [createdUser, ...prev];
+      });
+      addToast(
+        `${createdUser.isVerified ? 'Verified account' : 'Account'} created for ${createdUser.email} (${createdUser.id})!`,
+        'success'
+      );
+      await Promise.all([fetchAdminData(), fetchVerifiedAgents(), fetchDemoUsers()]);
+      return { success: true, user: createdUser };
+    } catch (e: any) {
+      const errMsg = e?.message || 'Create verified account failed';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
+  };
+
   const toggleUserVerified = async (userId: string, isVerified: boolean) => {
     try {
       const res = await apiFetch(`/api/admin/users/${userId}/verify`, {
@@ -1953,7 +2241,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ txHash, notes })
       });
       if (res.ok) {
-        addToast(`Withdrawal #${id} approved! BEP-20 tx sent.`, 'success');
+        addToast(`Withdrawal #${id} approved and settled!`, 'success');
         await fetchAdminData();
       } else {
         const err = await res.json();
@@ -1983,7 +2271,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const saveProduct = async (productData: Partial<Product>) => {
+  const saveProduct = async (
+    productData: Omit<Partial<Product>, 'deliveryCharge' | 'originalPrice'> & {
+      deliveryCharge?: number | null;
+      originalPrice?: number | null;
+    }
+  ) => {
     try {
       const isEdit = !!productData.id;
       const url = isEdit ? `/api/admin/products/${productData.id}` : '/api/admin/products';
@@ -2115,6 +2408,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateWithdrawalMethod = async (
+    methodId: string,
+    patch: Partial<WithdrawalMethodConfig>
+  ): Promise<boolean> => {
+    try {
+      const res = await apiFetch(`/api/admin/withdrawal-methods/${encodeURIComponent(methodId)}`, {
+        method: 'PUT',
+        headers: getAdminHeaders(),
+        body: JSON.stringify(patch)
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setSettings(data.settings);
+        if (typeof patch.enabled === 'boolean' && Object.keys(patch).length === 1) {
+          addToast(
+            `${methodId} withdrawal is now ${patch.enabled ? 'Enabled' : 'Disabled'}!`,
+            patch.enabled ? 'success' : 'info'
+          );
+        } else {
+          addToast(`${methodId} withdrawal limit & transaction charge updated!`, 'success');
+        }
+        return true;
+      } else {
+        addToast(data.error || 'Could not update withdrawal method', 'error');
+        return false;
+      }
+    } catch (e: any) {
+      addToast(e.message || 'Update withdrawal method failed', 'error');
+      return false;
+    }
+  };
+
   const updateBanners = async (newBanners: Banner[]) => {
     try {
       const res = await apiFetch('/api/admin/banners', {
@@ -2152,6 +2477,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         currentUser,
         setCurrentUser,
+        isAuthChecking,
         isAdmin,
         setIsAdmin,
         adminToken,
@@ -2167,10 +2493,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setDeviceFrame,
         theme,
         setTheme,
+        language,
+        setLanguage: (lang: AppLanguage) => {
+          setLanguageState(lang);
+          persistLanguage(lang);
+        },
+        toggleLanguage: () => {
+          setLanguageState((prev) => {
+            const next: AppLanguage = prev === 'en' ? 'bn' : 'en';
+            persistLanguage(next);
+            return next;
+          });
+        },
+        t: TRANSLATIONS[language],
+        tr: (en: string, bn: string) => (language === 'bn' ? bn : en),
         settings,
         banners,
         videoBanners,
         products,
+        productComments,
         userOrders,
         userDeposits,
         userWithdrawals,
@@ -2210,6 +2551,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         changeAdminPassword,
         switchDemoUser,
         buyProduct,
+        fetchProductComments,
+        addProductComment,
+        deleteProductComment,
         submitDeposit,
         submitWithdrawal,
         claimReward,
@@ -2223,6 +2567,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         enableBrowserPush,
         dismissPushBanner,
         markNotificationsRead,
+        createVerifiedUser,
         updateUserStatus,
         toggleUserVerified,
         updateVerifiedUserId,
@@ -2236,6 +2581,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addDepositMarket,
         updateDepositMarket,
         deleteDepositMarket,
+        updateWithdrawalMethod,
         updateBanners,
         updateVideoBanners,
         realtimeConnected,

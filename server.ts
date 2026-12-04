@@ -15,6 +15,11 @@ import {
   dispatchTransactionNotification,
   getNotificationProviderStatus
 } from './server/notifications.js';
+import {
+  syncApkFromDist,
+  isApkOutOfDate,
+  getApkSummary
+} from './scripts/sync-apk.mjs';
 
 dotenv.config();
 
@@ -56,7 +61,14 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // CORS support for mobile/Capacitor and external API requests
 app.use((req: Request, res: Response, next: NextFunction) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const reqOrigin = req.headers.origin;
+  if (reqOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Vary', 'Origin');
+  } else {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
@@ -113,8 +125,16 @@ app.get('/api/events', (req: Request, res: Response) => {
 });
 
 // ==========================================
-// 2. PUBLIC SETTINGS & APP INFO
+// 2. HEALTH & PUBLIC SETTINGS
 // ==========================================
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    service: 'CryptoEarnGo',
+    timestamp: new Date().toISOString()
+  });
+});
+
 app.get('/api/settings/public', (req: Request, res: Response) => {
   const baseUrl = getServerPublicBaseUrl(req);
   const rawSettings = db.getSettings();
@@ -195,7 +215,18 @@ app.get('/api/activity/public-feed', (req: Request, res: Response) => {
 });
 
 // Serve the real built & signed Android APK binary (and track referral attribution when ?ref= is provided)
+function ensureLatestApkSynced() {
+  try {
+    if (isApkOutOfDate(__dirname)) {
+      syncApkFromDist({ rootDir: __dirname });
+    }
+  } catch (err) {
+    console.error('[APK Sync Warning]:', err);
+  }
+}
+
 app.get(['/downloads/:filename', '/api/app/download-apk'], (req: Request, res: Response) => {
+  ensureLatestApkSynced();
   const candidates = [
     path.resolve(__dirname, 'APK_DOWNLOAD', 'app-debug.apk'),
     path.resolve(__dirname, '.build-outputs', 'app-debug.apk'),
@@ -213,6 +244,7 @@ app.get(['/downloads/:filename', '/api/app/download-apk'], (req: Request, res: R
   const safeFilename = rawName.endsWith('.apk') ? rawName : 'CryptoEarnGo.apk';
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
   res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
   res.sendFile(apkPath);
 });
 
@@ -221,22 +253,30 @@ app.get(['/downloads/:filename', '/api/app/download-apk'], (req: Request, res: R
 // ==========================================
 app.post('/api/auth/register', (req: Request, res: Response) => {
   try {
-    const { name, email, referralCode } = req.body;
-    if (!name || !email) {
-      return res.status(400).json({ error: 'Name and email are required' });
+    const { name, email, password, referralCode } = req.body;
+    const cleanName = String(name || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const rawPassword = typeof password === 'string' ? password : '';
+
+    if (!cleanName || !cleanEmail || !cleanEmail.includes('@')) {
+      return res.status(400).json({ error: 'Valid name and email are required' });
+    }
+    if (rawPassword.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters long' });
     }
 
-    const existing = db.getUserByEmail(email);
+    const existing = db.getUserByEmail(cleanEmail);
     if (existing) {
       return res.status(400).json({ error: 'An account with this email already exists' });
     }
 
     const cleanReferralCode = normalizeReferralCodeInput(referralCode) || undefined;
     const user = db.createUser({
-      name,
-      email,
+      name: cleanName,
+      email: cleanEmail,
       referredByCode: cleanReferralCode
     });
+    db.setUserPassword(user.id, rawPassword);
 
     res.json({ success: true, user });
   } catch (err: any) {
@@ -246,14 +286,26 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
 
 app.post('/api/auth/login', (req: Request, res: Response) => {
   try {
-    const { email } = req.body;
-    if (!email) {
-      return res.status(400).json({ error: 'Email is required' });
+    const { email, password } = req.body;
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const rawPassword = typeof password === 'string' ? password : '';
+    if (!cleanEmail || !rawPassword) {
+      return res.status(400).json({ error: 'Email and password are required' });
     }
 
-    const user = db.getUserByEmail(email);
+    const user = db.getUserByEmail(cleanEmail);
     if (!user) {
       return res.status(404).json({ error: 'User not found. Please register.' });
+    }
+
+    if (!db.hasUserPassword(user.id) && user.googleId) {
+      return res.status(403).json({
+        error: 'This account uses Google Sign-In. Please tap "Google Sign-In" below to log in.'
+      });
+    }
+
+    if (db.hasUserPassword(user.id) && !db.verifyUserPassword(user.id, rawPassword)) {
+      return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
     if (user.status === 'banned') {
@@ -264,7 +316,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
       });
     }
 
-    user.lastLoginAt = new Date().toISOString();
+    db.touchUserLogin(user.id);
     res.json({ success: true, user });
   } catch (err: any) {
     res.status(400).json({ error: err.message || 'Login failed' });
@@ -275,24 +327,30 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 app.post('/api/auth/google', (req: Request, res: Response) => {
   try {
     const { email, name, googleId, avatar, referralCode } = req.body;
-    if (!email) {
-      return res.status(400).json({ error: 'Email is required from Google' });
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return res.status(400).json({ error: 'A valid email is required from Google' });
     }
 
     const cleanReferralCode = normalizeReferralCodeInput(referralCode) || undefined;
-    let user = db.getUserByEmail(email);
+    let user = db.getUserByEmail(cleanEmail);
     if (!user) {
       user = db.createUser({
-        name: name || email.split('@')[0],
-        email,
+        name: String(name || cleanEmail.split('@')[0]).trim(),
+        email: cleanEmail,
         googleId: googleId || `google-${Date.now()}`,
         avatar: avatar || `https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80`,
         referredByCode: cleanReferralCode
       });
     } else {
-      user.lastLoginAt = new Date().toISOString();
+      if ((db.hasUserPassword(user.id) || user.isVerified || user.role === 'admin') && !user.googleId) {
+        return res.status(403).json({
+          error: 'This account is protected by password sign-in. Please sign in with Email & Password.'
+        });
+      }
       if (googleId) user.googleId = googleId;
       if (avatar && !user.avatar) user.avatar = avatar;
+      db.touchUserLogin(user.id);
       if (!user.referredBy && cleanReferralCode) {
         try {
           db.applyReferralCode(user.id, cleanReferralCode);
@@ -657,13 +715,42 @@ app.get('/api/products', (req: Request, res: Response) => {
   res.json({ products: db.getProducts() });
 });
 
+app.get('/api/products/comments', (req: Request, res: Response) => {
+  const productId = typeof req.query.productId === 'string' && req.query.productId.trim() ? req.query.productId.trim() : undefined;
+  res.json({ comments: db.getProductComments(productId) });
+});
+
+app.get('/api/products/:productId/comments', (req: Request, res: Response) => {
+  res.json({ comments: db.getProductComments(req.params.productId) });
+});
+
+app.post('/api/products/:productId/comments', (req: Request, res: Response) => {
+  try {
+    const userId = typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
+    const comment = typeof req.body?.comment === 'string' ? req.body.comment : '';
+    const rating = req.body?.rating !== undefined ? Number(req.body.rating) : 5;
+    if (!userId) {
+      return res.status(400).json({ error: 'Please sign in to post a comment.' });
+    }
+    const created = db.addProductComment(userId, req.params.productId, { comment, rating });
+    res.json({ success: true, comment: created });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Could not post comment' });
+  }
+});
+
 app.post('/api/products/buy', (req: Request, res: Response) => {
   try {
-    const { userId, productId } = req.body;
+    const { userId, productId, paymentMode, shippingInfo, quantity, selectedOptions } = req.body || {};
     if (!userId || !productId) {
       return res.status(400).json({ error: 'userId and productId are required' });
     }
-    const result = db.buyProduct(userId, productId);
+    const result = db.buyProduct(userId, productId, {
+      paymentMode,
+      shippingInfo,
+      quantity,
+      selectedOptions
+    });
     res.json({ success: true, ...result });
   } catch (err: any) {
     res.status(400).json({ error: err.message || 'Purchase failed' });
@@ -722,7 +809,7 @@ app.get('/api/withdrawals/:userId', (req: Request, res: Response) => {
 
 app.post('/api/withdrawals/submit', (req: Request, res: Response) => {
   try {
-    const { userId, amount, toAddress } = req.body;
+    const { userId, amount, toAddress, methodId } = req.body || {};
     if (!userId || !amount || !toAddress) {
       return res.status(400).json({ error: 'userId, amount, and toAddress are required' });
     }
@@ -730,7 +817,8 @@ app.post('/api/withdrawals/submit', (req: Request, res: Response) => {
     if (isNaN(numAmount) || numAmount <= 0) {
       return res.status(400).json({ error: 'Invalid withdrawal amount' });
     }
-    const withdrawal = db.submitWithdrawal(userId, numAmount, toAddress);
+    const methodStr = typeof methodId === 'string' && methodId.trim() ? methodId.trim() : undefined;
+    const withdrawal = db.submitWithdrawal(userId, numAmount, toAddress, methodStr);
     res.json({ success: true, withdrawal });
   } catch (err: any) {
     res.status(400).json({ error: err.message || 'Withdrawal submission failed' });
@@ -909,6 +997,24 @@ app.post('/api/admin/users/:userId/verify', (req: Request, res: Response) => {
   }
 });
 
+// Create Verified User Account with Email & Password from Admin Panel
+app.post('/api/admin/users/create-verified', (req: Request, res: Response) => {
+  try {
+    const { name, email, password, country, customUserId, isVerified } = req.body || {};
+    const user = db.adminCreateVerifiedUser({
+      name,
+      email,
+      password,
+      country,
+      customUserId,
+      isVerified: isVerified !== false
+    });
+    res.json({ success: true, user });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Failed to create verified user account' });
+  }
+});
+
 // Edit Verified User ID from Admin Panel
 app.put('/api/admin/users/:userId/id', (req: Request, res: Response) => {
   try {
@@ -943,8 +1049,12 @@ app.post('/api/admin/products', (req: Request, res: Response) => {
     const product = db.addProduct({
       ...body,
       price: Number(body.price),
-      dailyRewardAmount: Number(body.dailyRewardAmount),
-      durationDays: Number(body.durationDays) || 30
+      ...(body.originalPrice !== undefined && body.originalPrice !== '' && body.originalPrice !== null
+        ? { originalPrice: Number(body.originalPrice) }
+        : {}),
+      ...(body.deliveryCharge !== undefined && body.deliveryCharge !== '' && body.deliveryCharge !== null
+        ? { deliveryCharge: Number(body.deliveryCharge) }
+        : {})
     });
     res.json({ success: true, product });
   } catch (err: any) {
@@ -964,6 +1074,15 @@ app.put('/api/admin/products/:id', (req: Request, res: Response) => {
 app.delete('/api/admin/products/:id', (req: Request, res: Response) => {
   try {
     const deleted = db.deleteProduct(req.params.id);
+    res.json({ success: deleted });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/admin/product-comments/:commentId', (req: Request, res: Response) => {
+  try {
+    const deleted = db.deleteProductComment(req.params.commentId);
     res.json({ success: deleted });
   } catch (err: any) {
     res.status(400).json({ error: err.message });
@@ -1071,6 +1190,16 @@ app.delete('/api/admin/deposit-markets/:id', (req: Request, res: Response) => {
   }
 });
 
+// Admin Withdrawal Payment Method Management (Edit Account Number, Min Withdrawal, Fee, Enable/Disable)
+app.put('/api/admin/withdrawal-methods/:id', (req: Request, res: Response) => {
+  try {
+    const settings = db.updateWithdrawalMethod(req.params.id, req.body || {});
+    res.json({ success: true, settings });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 // Content Management: Banners & Videos
 app.get('/api/admin/banners', (req: Request, res: Response) => {
   res.json({ banners: db.getBanners() });
@@ -1110,6 +1239,25 @@ app.get('/api/admin/notifications', (req: Request, res: Response) => {
     providers: getNotificationProviderStatus(),
     webhookPath: '/api/webhooks/push-notifications'
   });
+});
+
+// Admin APK Status & Rebuild Endpoints
+app.get('/api/admin/apk/info', (_req: Request, res: Response) => {
+  try {
+    ensureLatestApkSynced();
+    res.json({ success: true, apk: getApkSummary(__dirname) });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Could not inspect APK status' });
+  }
+});
+
+app.post('/api/admin/apk/sync', (_req: Request, res: Response) => {
+  try {
+    const apk = syncApkFromDist({ rootDir: __dirname, quiet: false });
+    res.json({ success: true, apk });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'APK sync failed' });
+  }
 });
 
 // Reset / Seed DB helper for admin testing
@@ -1172,6 +1320,9 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`[CryptoEarnGo] Full-Stack Cloud Server running on http://0.0.0.0:${PORT}`);
+    setTimeout(() => {
+      ensureLatestApkSynced();
+    }, 500);
   });
 }
 

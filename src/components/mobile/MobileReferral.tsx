@@ -58,7 +58,9 @@ export const MobileReferral: React.FC = () => {
     setIsAuthModalOpen,
     openReferralLanding,
     applyReferralCode,
-    loadMoreReferrals
+    loadMoreReferrals,
+    t,
+    tr
   } = useApp();
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -205,17 +207,19 @@ export const MobileReferral: React.FC = () => {
           <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mx-auto text-amber-400">
             <Link2 className="w-6 h-6" />
           </div>
-          <h3 className="text-base font-black text-white">Unlock Your Unique Invitation Link</h3>
+          <h3 className="text-base font-black text-white">{t.referral.unlockTitle}</h3>
           <p className="text-xs text-slate-400">
-            Sign in or create an account to generate your personal referral link and earn a{' '}
-            <strong className="text-amber-400">{firstTaskBonusRate}% bonus</strong> when invited friends complete their first task.
+            {tr(
+              `Sign in or create an account to generate your personal referral link and earn a ${firstTaskBonusRate}% bonus when invited friends complete their first task.`,
+              `আপনার ব্যক্তিগত রেফারেল লিংক পেতে সাইন ইন বা অ্যাকাউন্ট তৈরি করুন এবং বন্ধুরা প্রথম টাস্ক সম্পন্ন করলে ${firstTaskBonusRate}% বোনাস অর্জন করুন।`
+            )}
           </p>
           <button
             onClick={() => setIsAuthModalOpen(true)}
             className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-black text-xs flex items-center justify-center space-x-1.5 shadow-lg shadow-amber-500/20"
           >
             <LogIn className="w-4 h-4" />
-            <span>Sign In / Register</span>
+            <span>{t.referral.signInRegister}</span>
           </button>
         </div>
       </div>
@@ -229,13 +233,19 @@ export const MobileReferral: React.FC = () => {
         <div className="flex items-center justify-between">
           <div>
             <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 tracking-wider">
-              First-Task Bonus Program
+              {t.referral.firstTaskProgram}
             </span>
             <h2 className="text-lg font-black text-white mt-2 leading-tight">
-              Earn {firstTaskBonusRate}% Bonus on Friend&apos;s 1st Task
+              {tr(
+                `Earn ${firstTaskBonusRate}% Bonus on Friend's 1st Task`,
+                `বন্ধুর ১ম টাস্কে ${firstTaskBonusRate}% বোনাস আয় করুন`
+              )}
             </h2>
             <p className="text-[11px] text-slate-300 mt-1">
-              Plus <strong className="text-amber-400">{commissionRate}%</strong> lifetime commission on purchases &amp; verified deposits.
+              {tr(
+                `Plus ${commissionRate}% lifetime commission on purchases & verified deposits.`,
+                `সাথে প্রতিটি অর্ডার ও অনুমোদিত ডিপোজিটে আজীবন ${commissionRate}% কমিশন।`
+              )}
             </p>
           </div>
 
@@ -247,21 +257,21 @@ export const MobileReferral: React.FC = () => {
         {/* STATS OVERVIEW */}
         <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-slate-800">
           <div className="bg-slate-950/80 rounded-xl p-2 border border-slate-800">
-            <span className="text-[10px] text-slate-400 block font-medium">Signed Up</span>
+            <span className="text-[10px] text-slate-400 block font-medium">{t.referral.signedUp}</span>
             <span className="text-sm font-black text-white tabular-nums">
-              {totalSignups.toLocaleString()} Users
+              {totalSignups.toLocaleString()}
             </span>
           </div>
 
           <div className="bg-slate-950/80 rounded-xl p-2 border border-slate-800">
-            <span className="text-[10px] text-slate-400 block font-medium">Successful</span>
+            <span className="text-[10px] text-slate-400 block font-medium">{t.referral.successful}</span>
             <span className="text-sm font-black text-emerald-400 tabular-nums">
-              {qualifiedCount.toLocaleString()} Qualified
+              {qualifiedCount.toLocaleString()}
             </span>
           </div>
 
           <div className="bg-slate-950/80 rounded-xl p-2 border border-slate-800">
-            <span className="text-[10px] text-slate-400 block font-medium">Total Earned</span>
+            <span className="text-[10px] text-slate-400 block font-medium">{t.referral.totalEarned}</span>
             <span className="text-sm font-black text-amber-400 tabular-nums">
               ${currentUser.referralEarnings ? currentUser.referralEarnings.toFixed(2) : '0.00'}
             </span>
@@ -274,10 +284,10 @@ export const MobileReferral: React.FC = () => {
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center space-x-1.5">
             <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Referral Conversion Tracking</span>
+            <span>{t.referral.conversionTracking}</span>
           </h3>
           <span className="text-[10px] font-bold text-slate-300 bg-slate-950 border border-slate-800 px-2 py-0.5 rounded-full tabular-nums">
-            {conversionRate}% Conversion
+            {conversionRate}%
           </span>
         </div>
 
@@ -285,22 +295,22 @@ export const MobileReferral: React.FC = () => {
           <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2 text-center space-y-0.5">
             <MousePointerClick className="w-3.5 h-3.5 text-amber-400 mx-auto" />
             <span className="text-sm font-black text-white block tabular-nums">{linkClicks.toLocaleString()}</span>
-            <span className="text-[9px] text-slate-400 block leading-tight">Link Clicks</span>
+            <span className="text-[9px] text-slate-400 block leading-tight">{t.referral.linkClicks}</span>
           </div>
           <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2 text-center space-y-0.5">
             <Download className="w-3.5 h-3.5 text-sky-400 mx-auto" />
             <span className="text-sm font-black text-white block tabular-nums">{apkDownloads.toLocaleString()}</span>
-            <span className="text-[9px] text-slate-400 block leading-tight">APK Pulls</span>
+            <span className="text-[9px] text-slate-400 block leading-tight">{t.referral.apkPulls}</span>
           </div>
           <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2 text-center space-y-0.5">
             <Users className="w-3.5 h-3.5 text-purple-400 mx-auto" />
             <span className="text-sm font-black text-white block tabular-nums">{totalSignups.toLocaleString()}</span>
-            <span className="text-[9px] text-slate-400 block leading-tight">Sign-Ups</span>
+            <span className="text-[9px] text-slate-400 block leading-tight">{t.referral.signUps}</span>
           </div>
           <div className="bg-slate-950/80 border border-emerald-500/30 rounded-xl p-2 text-center space-y-0.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 mx-auto" />
             <span className="text-sm font-black text-emerald-400 block tabular-nums">{qualifiedCount.toLocaleString()}</span>
-            <span className="text-[9px] text-emerald-300/80 block leading-tight">Successful</span>
+            <span className="text-[9px] text-emerald-300/80 block leading-tight">{t.referral.successful}</span>
           </div>
         </div>
       </div>
@@ -310,10 +320,10 @@ export const MobileReferral: React.FC = () => {
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center space-x-1.5">
             <Link2 className="w-3.5 h-3.5 text-amber-400" />
-            <span>Your Unique Invitation Link</span>
+            <span>{t.referral.yourUniqueLink}</span>
           </h3>
           <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded-full">
-            +{firstTaskBonusRate}% 1st Task Bonus
+            +{firstTaskBonusRate}%
           </span>
         </div>
 
@@ -332,7 +342,7 @@ export const MobileReferral: React.FC = () => {
               className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition-colors flex items-center space-x-1.5 shadow-md shadow-amber-500/20 shrink-0"
             >
               {copiedLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              <span>{copiedLink ? 'Copied!' : 'Copy Link'}</span>
+              <span>{copiedLink ? t.referral.copied : t.referral.copyLink}</span>
             </button>
           </div>
         </div>
@@ -340,7 +350,7 @@ export const MobileReferral: React.FC = () => {
         {/* Code Box */}
         <div className="space-y-1">
           <label className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">
-            Personal Invite Code
+            {t.referral.personalInviteCode}
           </label>
           <div className="flex items-center space-x-2">
             <div className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono font-black text-amber-400 tracking-wider">
@@ -351,7 +361,7 @@ export const MobileReferral: React.FC = () => {
               className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition-colors flex items-center space-x-1.5 border border-slate-700"
             >
               {copiedCode ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-              <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
+              <span>{copiedCode ? t.referral.copied : t.referral.copyCode}</span>
             </button>
           </div>
         </div>
@@ -363,7 +373,7 @@ export const MobileReferral: React.FC = () => {
             className="flex-1 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center justify-center space-x-1.5 transition-colors"
           >
             <Share2 className="w-3.5 h-3.5 text-amber-400" />
-            <span>Share</span>
+            <span>{t.referral.share}</span>
           </button>
 
           <a
@@ -394,7 +404,7 @@ export const MobileReferral: React.FC = () => {
           className="w-full py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 text-amber-400 border border-amber-500/30 text-xs font-bold flex items-center justify-center space-x-1.5 transition-colors"
         >
           <ExternalLink className="w-3.5 h-3.5" />
-          <span>Preview Referral APK Landing Page</span>
+          <span>{t.referral.previewLanding}</span>
         </button>
       </div>
 
@@ -402,7 +412,7 @@ export const MobileReferral: React.FC = () => {
       <div className="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2.5 shadow-lg">
         <h4 className="text-[11px] font-bold text-slate-300 uppercase tracking-wider flex items-center space-x-1.5">
           <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-          <span>How Referral Bonuses Work</span>
+          <span>{t.referral.howItWorks}</span>
         </h4>
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="bg-slate-950/80 border border-slate-800/80 rounded-xl p-2 space-y-1">
@@ -410,7 +420,7 @@ export const MobileReferral: React.FC = () => {
               1
             </span>
             <p className="text-[10px] font-semibold text-slate-200 leading-tight">
-              Copy &amp; Share Link
+              {t.referral.step1}
             </p>
           </div>
           <div className="bg-slate-950/80 border border-slate-800/80 rounded-xl p-2 space-y-1">
@@ -418,7 +428,7 @@ export const MobileReferral: React.FC = () => {
               2
             </span>
             <p className="text-[10px] font-semibold text-slate-200 leading-tight">
-              Friend Signs Up
+              {t.referral.step2}
             </p>
           </div>
           <div className="bg-slate-950/80 border border-slate-800/80 rounded-xl p-2 space-y-1">
@@ -426,7 +436,7 @@ export const MobileReferral: React.FC = () => {
               3
             </span>
             <p className="text-[10px] font-semibold text-emerald-300 leading-tight">
-              +{firstTaskBonusRate}% on 1st Task
+              +{firstTaskBonusRate}% {t.referral.step3Prefix}
             </p>
           </div>
         </div>
@@ -436,13 +446,13 @@ export const MobileReferral: React.FC = () => {
       {qrCodeDataUrl && (
         <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 flex flex-col items-center text-center space-y-2.5 shadow-lg">
           <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-            Scan to Invite Friends
+            {t.referral.scanToInvite}
           </h4>
           <div className="p-3 bg-white rounded-2xl shadow-inner">
             <img src={qrCodeDataUrl} alt="Referral QR Code" className="w-36 h-36" />
           </div>
           <p className="text-[11px] text-slate-400 max-w-xs">
-            Show this QR code to open your unique invitation link directly on your friend&apos;s device.
+            {t.referral.scanDesc}
           </p>
         </div>
       )}
@@ -456,9 +466,9 @@ export const MobileReferral: React.FC = () => {
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center space-x-1.5">
               <UserPlus className="w-3.5 h-3.5 text-amber-400" />
-              <span>Have a Friend&apos;s Referral Code?</span>
+              <span>{t.referral.haveFriendCode}</span>
             </h4>
-            <span className="text-[10px] text-slate-400">Optional</span>
+            <span className="text-[10px] text-slate-400">{t.referral.optional}</span>
           </div>
           <div className="flex items-center space-x-2">
             <input
@@ -473,7 +483,7 @@ export const MobileReferral: React.FC = () => {
                   setFriendCodeInput(v.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24));
                 }
               }}
-              placeholder="Enter code or paste link"
+              placeholder={tr('Enter code or paste link', 'কোড লিখুন বা লিংক পেস্ট করুন')}
               className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-amber-400 uppercase placeholder-slate-600 focus:outline-none focus:border-amber-500"
             />
             <button
@@ -481,7 +491,7 @@ export const MobileReferral: React.FC = () => {
               disabled={applyingCode || friendCodeInput.trim().length < 3}
               className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black transition-colors shrink-0"
             >
-              {applyingCode ? 'Linking...' : 'Apply'}
+              {applyingCode ? t.referral.linking : t.referral.apply}
             </button>
           </div>
           {applyHint && (
@@ -492,7 +502,7 @@ export const MobileReferral: React.FC = () => {
         <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2.5 flex items-center justify-between text-xs">
           <div className="flex items-center space-x-2 text-emerald-300 font-semibold">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>Referral Partner Linked</span>
+            <span>{t.referral.partnerLinked}</span>
           </div>
           <span className="text-[11px] font-mono text-emerald-400/90">{currentUser.referredBy}</span>
         </div>
@@ -502,10 +512,10 @@ export const MobileReferral: React.FC = () => {
       <div className="space-y-2.5 pt-1">
         <div className="flex items-center justify-between px-1">
           <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-            Referral Activity History
+            {t.referral.activityHistory}
           </h3>
           <span className="text-[10px] text-slate-400 tabular-nums">
-            {totalRecords.toLocaleString()} records
+            {totalRecords.toLocaleString()} {t.referral.records}
           </span>
         </div>
 
@@ -516,7 +526,7 @@ export const MobileReferral: React.FC = () => {
               type="text"
               value={historySearch}
               onChange={(e) => setHistorySearch(e.target.value)}
-              placeholder="Filter referrals by name or User ID..."
+              placeholder={t.referral.filterPlaceholder}
               className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500"
             />
           </div>
@@ -539,17 +549,17 @@ export const MobileReferral: React.FC = () => {
                       {isSuccessful ? (
                         <span className="inline-flex items-center space-x-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
                           <CheckCircle2 className="w-2.5 h-2.5" />
-                          <span>Successful</span>
+                          <span>{t.referral.successful}</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center space-x-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
                           <Clock className="w-2.5 h-2.5" />
-                          <span>Pending 1st Task</span>
+                          <span>{t.referral.pendingFirstTask}</span>
                         </span>
                       )}
                     </div>
                     <div className="text-[10px] text-slate-400 mt-0.5">
-                      User: {record.referredUserId} • {new Date(record.createdAt).toLocaleDateString()}
+                      ID: {record.referredUserId} · {new Date(record.createdAt).toLocaleDateString()}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
@@ -558,14 +568,17 @@ export const MobileReferral: React.FC = () => {
                     </span>
                     <span className="text-[9px] text-emerald-400 block font-semibold">
                       {record.firstTaskBonusEarned > 0
-                        ? `Includes +$${Number(record.firstTaskBonusEarned).toFixed(2)} 1st-task bonus`
+                        ? tr(
+                            `Includes +$${Number(record.firstTaskBonusEarned).toFixed(2)} 1st-task bonus`,
+                            `১ম-টাস্ক বোনাস +$${Number(record.firstTaskBonusEarned).toFixed(2)} সহ`
+                          )
                         : record.qualificationSource === 'deposit'
-                        ? 'Qualified via Deposit'
+                        ? tr('Qualified via Deposit', 'ডিপোজিটের মাধ্যমে অনুমোদিত')
                         : record.qualificationSource === 'purchase'
-                        ? 'Qualified via Order'
+                        ? tr('Qualified via Order', 'অর্ডারের মাধ্যমে অনুমোদিত')
                         : record.commissionEarned > 0
-                        ? 'Commission Paid'
-                        : 'Awaiting 1st Task'}
+                        ? tr('Commission Paid', 'কমিশন পরিশোধিত')
+                        : tr('Awaiting 1st Task', '১ম টাস্কের অপেক্ষায়')}
                     </span>
                   </div>
                 </div>
@@ -582,8 +595,11 @@ export const MobileReferral: React.FC = () => {
                 <ChevronDown className="w-3.5 h-3.5" />
                 <span>
                   {loadingMore
-                    ? 'Loading more referrals...'
-                    : `Show More Referrals (${displayedHistory.length.toLocaleString()} of ${totalRecords.toLocaleString()})`}
+                    ? tr('Loading more referrals...', 'আরও রেফারেল লোড হচ্ছে...')
+                    : tr(
+                        `Show More Referrals (${displayedHistory.length.toLocaleString()} of ${totalRecords.toLocaleString()})`,
+                        `আরও রেফারেল দেখুন (${displayedHistory.length.toLocaleString()} / ${totalRecords.toLocaleString()})`
+                      )}
                 </span>
               </button>
             )}
@@ -591,12 +607,15 @@ export const MobileReferral: React.FC = () => {
         ) : (
           <div className="text-center py-8 bg-slate-900/40 rounded-xl border border-slate-800 p-4 text-xs text-slate-500 space-y-1">
             <p className="font-bold text-slate-400">
-              {normalizedSearch ? 'No Matching Referrals Found' : 'No Referrals Yet'}
+              {normalizedSearch ? t.referral.noMatchingTitle : t.referral.noReferralsTitle}
             </p>
             <p>
               {normalizedSearch
-                ? 'Try searching a different name or User ID.'
-                : `Copy your unique invitation link above to earn a ${firstTaskBonusRate}% bonus when friends complete their first task.`}
+                ? tr('Try searching a different name or User ID.', 'অন্য নাম বা ইউজার আইডি দিয়ে খুঁজুন।')
+                : tr(
+                    `Copy your unique invitation link above to earn a ${firstTaskBonusRate}% bonus when friends complete their first task.`,
+                    `বন্ধুরা প্রথম টাস্ক সম্পন্ন করলে ${firstTaskBonusRate}% বোনাস পেতে উপরের ইনভাইট লিংক কপি করুন।`
+                  )}
             </p>
           </div>
         )}
@@ -606,7 +625,11 @@ export const MobileReferral: React.FC = () => {
       <div className="flex items-start space-x-2.5 rounded-xl bg-slate-950/70 border border-slate-800 p-3 text-[11px] text-slate-400">
         <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
         <p>
-          <strong className="text-slate-300">Anti-Fraud Protection:</strong> Self-referrals and duplicate accounts are automatically blocked. The {firstTaskBonusRate}% first-task bonus is credited once per referred user upon completing their first verified task.
+          <strong className="text-slate-300">{t.referral.antiFraudTitle}</strong>{' '}
+          {tr(
+            `Self-referrals and duplicate accounts are automatically blocked. The ${firstTaskBonusRate}% first-task bonus is credited once per referred user upon completing their first verified task.`,
+            `স্ব-রেফারেল এবং ডুপ্লিকেট অ্যাকাউন্ট স্বয়ংক্রিয়ভাবে ব্লক করা হয়। প্রতি রেফার্ড ইউজার প্রথম ভেরিফায়েড টাস্ক সম্পন্ন করলে ${firstTaskBonusRate}% বোনাস একবার যুক্ত হয়।`
+          )}
         </p>
       </div>
     </div>
