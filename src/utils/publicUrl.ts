@@ -170,10 +170,10 @@ export function resolveAbsolutePublicUrl(
 }
 
 export function buildApkDownloadUrl(appVersion?: string | null, baseUrlOverride?: string): string {
-  const cleanVer = String(appVersion || 'v2.4.1')
+  const cleanVer = String(appVersion || 'v2.5.0')
     .trim()
     .replace(/[^a-zA-Z0-9._-]/g, '');
-  const versionTag = cleanVer || 'v2.4.1';
+  const versionTag = cleanVer || 'v2.5.0';
   return resolveAbsolutePublicUrl(`/downloads/CryptoEarnGo-${versionTag}.apk`, '/', baseUrlOverride);
 }
 
@@ -182,10 +182,10 @@ export function resolveAbsoluteApkUrl(
   appVersion?: string | null,
   baseUrlOverride?: string
 ): string {
-  const cleanVer = String(appVersion || 'v2.4.1')
+  const cleanVer = String(appVersion || 'v2.5.0')
     .trim()
     .replace(/[^a-zA-Z0-9._-]/g, '');
-  const fallbackPath = `/downloads/CryptoEarnGo-${cleanVer || 'v2.4.1'}.apk`;
+  const fallbackPath = `/downloads/CryptoEarnGo-${cleanVer || 'v2.5.0'}.apk`;
   return resolveAbsolutePublicUrl(rawUrl, fallbackPath, baseUrlOverride);
 }
 

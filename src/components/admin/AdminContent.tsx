@@ -99,6 +99,14 @@ export const AdminContent: React.FC = () => {
     }
   }, [settings?.companyInfo]);
 
+  useEffect(() => {
+    if (settings) {
+      setWhatsappLink(settings.whatsappLink || '');
+      setTelegramLink(settings.telegramLink || '');
+      setAnnouncement(settings.announcement || '');
+    }
+  }, [settings?.whatsappLink, settings?.telegramLink, settings?.announcement]);
+
   // Banner editing
   const [editingBanner, setEditingBanner] = useState<Partial<Banner> | null>(null);
 
@@ -196,7 +204,7 @@ export const AdminContent: React.FC = () => {
         id: `ban-${Date.now()}`,
         title: editingBanner.title || 'Special Promotion',
         subtitle: editingBanner.subtitle || '',
-        imageUrl: editingBanner.imageUrl || 'https://images.unsplash.com/photo-1621416894569-0f39ed31d247?auto=format&fit=crop&w=1200&q=80',
+        imageUrl: editingBanner.imageUrl || '/assets/aistudio/1796299865391_c76d086f.jpg',
         badge: editingBanner.badge || 'NEW',
         linkUrl: editingBanner.linkUrl || '/earn'
       };
@@ -225,7 +233,7 @@ export const AdminContent: React.FC = () => {
         title: editingVideo.title || 'How to Earn USDT on BEP-20',
         description: editingVideo.description || 'Quick visual tutorial.',
         videoUrl: editingVideo.videoUrl || 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-        thumbnail: editingVideo.thumbnail || 'https://images.unsplash.com/photo-1642543492481-44e81e3914a7?auto=format&fit=crop&w=800&q=80',
+        thumbnail: editingVideo.thumbnail || '/assets/aistudio/1796299890357_ba019587.jpg',
         duration: editingVideo.duration || '2:00'
       };
       updatedList = [...videoBanners, newVideo];
@@ -538,7 +546,7 @@ export const AdminContent: React.FC = () => {
                 title: '',
                 subtitle: '',
                 badge: 'FEATURED',
-                imageUrl: 'https://images.unsplash.com/photo-1639762681485-074b7f938ba0?auto=format&fit=crop&w=1200&q=80',
+                imageUrl: '/assets/aistudio/1796299865391_c76d086f.jpg',
                 linkUrl: '/earn'
               })
             }
@@ -608,7 +616,7 @@ export const AdminContent: React.FC = () => {
                 title: '',
                 description: '',
                 videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-                thumbnail: 'https://images.unsplash.com/photo-1642543492481-44e81e3914a7?auto=format&fit=crop&w=800&q=80',
+                thumbnail: '/assets/aistudio/1796299890357_ba019587.jpg',
                 duration: '1:30'
               })
             }

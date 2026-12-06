@@ -1,6 +1,6 @@
 import React, { useId } from 'react';
 
-export const VOLUME_VBADGE_THRESHOLD = 2000;
+export const VOLUME_VBADGE_THRESHOLD = 200;
 
 interface VolumeVBadgeProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
@@ -9,8 +9,8 @@ interface VolumeVBadgeProps {
 }
 
 /**
- * Colorful Royal V-Badge (High-Volume Transaction Crest)
- * Automatically awarded beside a user's name once their completed transaction volume exceeds $2,000 USDT.
+ * Colorful Royal V-Badge (VIP Deposit Crest)
+ * Automatically awarded beside a user's name once their approved deposits reach $200+ USDT.
  */
 export const VolumeVBadge: React.FC<VolumeVBadgeProps> = ({
   size = 'md',
@@ -36,10 +36,10 @@ export const VolumeVBadge: React.FC<VolumeVBadgeProps> = ({
       className={`inline-flex items-center justify-center shrink-0 select-none drop-shadow-[0_2px_8px_rgba(245,158,11,0.45)] ${sizeMap[size]} ${className}`}
       title={
         showTooltip
-          ? '$2,000+ Volume Completed — Auto Colorful V-Badge (High-Volume VIP)'
+          ? '$200+ Deposit Completed — Auto Colorful V-Badge (VIP)'
           : undefined
       }
-      aria-label="Colorful $2,000+ Transaction V-Badge"
+      aria-label="Colorful $200+ Deposit V-Badge"
     >
       <svg
         viewBox="0 0 32 32"

@@ -11,11 +11,13 @@ import {
   LogOut,
   ExternalLink,
   KeyRound,
-  Radio
+  Radio,
+  Package
 } from 'lucide-react';
 
 export type AdminTab =
   | 'overview'
+  | 'orders'
   | 'users'
   | 'products'
   | 'financials'
@@ -34,6 +36,17 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ activeTab, setActive
 
   const navItems = [
     { id: 'overview', label: 'Executive Overview', icon: LayoutDashboard },
+    {
+      id: 'orders',
+      label: 'Order History',
+      icon: Package,
+      badge:
+        adminStats && (adminStats.pendingOrdersCount || 0) > 0
+          ? `${adminStats.pendingOrdersCount} new`
+          : adminStats && adminStats.totalOrdersCount > 0
+          ? `${adminStats.totalOrdersCount}`
+          : undefined
+    },
     {
       id: 'financials',
       label: 'Financials & Queues',
@@ -78,7 +91,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ activeTab, setActive
           <div className="flex items-center space-x-2">
             <span
               className={`w-2 h-2 rounded-full ${
-                realtimeConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'
+                realtimeConnected ? 'bg-emerald-400' : 'bg-rose-500'
               }`}
             />
             <span className="text-[11px] font-medium text-slate-300">

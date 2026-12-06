@@ -28,7 +28,8 @@ import {
   Activity,
   KeyRound,
   ShieldAlert,
-  RefreshCw
+  RefreshCw,
+  Package
 } from 'lucide-react';
 import { PullToRefresh } from '../mobile/PullToRefresh';
 
@@ -49,7 +50,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
     addToast
   } = useApp();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [financialsSubTab, setFinancialsSubTab] = useState<'deposits' | 'withdrawals' | 'orders' | 'settings'>('deposits');
+  const [financialsSubTabTrigger, setFinancialsSubTabTrigger] = useState(0);
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+
+  const navigateAdminTab = (
+    tab: AdminTab,
+    subTab?: 'deposits' | 'withdrawals' | 'orders' | 'settings'
+  ) => {
+    if (subTab) {
+      setFinancialsSubTab(subTab);
+      setFinancialsSubTabTrigger((c) => c + 1);
+    }
+    setActiveTab(tab);
+  };
 
   const handleAdminRefresh = async () => {
     setIsManualRefreshing(true);
@@ -76,6 +90,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
     badge?: string;
   }> = [
     { id: 'overview', label: 'Executive Overview', shortLabel: 'Overview', icon: LayoutDashboard },
+    {
+      id: 'orders',
+      label: 'Order History',
+      shortLabel: 'Orders',
+      icon: Package,
+      badge:
+        adminStats && (adminStats.pendingOrdersCount || 0) > 0
+          ? `${adminStats.pendingOrdersCount} new`
+          : adminStats && adminStats.totalOrdersCount > 0
+          ? `${adminStats.totalOrdersCount}`
+          : undefined
+    },
     {
       id: 'financials',
       label: 'Financials & Queues',
@@ -289,7 +315,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
               <div className="flex items-center space-x-1.5 text-[10px] text-slate-400">
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    realtimeConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'
+                    realtimeConnected ? 'bg-emerald-400' : 'bg-rose-500'
                   }`}
                 />
                 <span className="truncate">
@@ -358,10 +384,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
       {/* Main Content Area */}
       {inApp ? (
         <main className="flex-1 bg-slate-950 pb-8">
-          {activeTab === 'overview' && <AdminOverview setActiveTab={setActiveTab} />}
+          {activeTab === 'overview' && <AdminOverview setActiveTab={navigateAdminTab} />}
+          {activeTab === 'orders' && <AdminFinancials initialTab="orders" ordersOnly />}
           {activeTab === 'users' && <AdminUsers />}
           {activeTab === 'products' && <AdminProducts />}
-          {activeTab === 'financials' && <AdminFinancials />}
+          {activeTab === 'financials' && (
+            <AdminFinancials initialTab={financialsSubTab} tabTrigger={financialsSubTabTrigger} />
+          )}
           {activeTab === 'content' && <AdminContent />}
           {activeTab === 'app' && <AdminAppRelease />}
           {activeTab === 'audit' && <AdminAudit />}
@@ -372,10 +401,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
           onRefresh={handleAdminRefresh}
           className="flex-1 bg-slate-950 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-800"
         >
-          {activeTab === 'overview' && <AdminOverview setActiveTab={setActiveTab} />}
+          {activeTab === 'overview' && <AdminOverview setActiveTab={navigateAdminTab} />}
+          {activeTab === 'orders' && <AdminFinancials initialTab="orders" ordersOnly />}
           {activeTab === 'users' && <AdminUsers />}
           {activeTab === 'products' && <AdminProducts />}
-          {activeTab === 'financials' && <AdminFinancials />}
+          {activeTab === 'financials' && (
+            <AdminFinancials initialTab={financialsSubTab} tabTrigger={financialsSubTabTrigger} />
+          )}
           {activeTab === 'content' && <AdminContent />}
           {activeTab === 'app' && <AdminAppRelease />}
           {activeTab === 'audit' && <AdminAudit />}

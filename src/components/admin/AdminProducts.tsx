@@ -63,8 +63,9 @@ export const AdminProducts: React.FC = () => {
 
   const filteredProducts = products.filter(
     (p) =>
-      p.title.toLowerCase().includes(search.toLowerCase()) ||
-      p.category.toLowerCase().includes(search.toLowerCase())
+      !p.sellerId &&
+      (p.title.toLowerCase().includes(search.toLowerCase()) ||
+        p.category.toLowerCase().includes(search.toLowerCase()))
   );
 
   const openEditModal = (product: Product) => {

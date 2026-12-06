@@ -23,13 +23,13 @@ interface ApkSummaryInfo {
 export const AdminAppRelease: React.FC = () => {
   const { settings, updateSettings, addToast, adminToken, currentUser } = useApp();
 
-  const [version, setVersion] = useState(settings?.appVersion || 'v2.4.1');
+  const [version, setVersion] = useState(settings?.appVersion || 'v2.5.0');
   const [downloadUrl, setDownloadUrl] = useState(
-    resolveAbsoluteApkUrl(settings?.apkDownloadUrl, settings?.appVersion || 'v2.4.1')
+    resolveAbsoluteApkUrl(settings?.apkDownloadUrl, settings?.appVersion || 'v2.5.0')
   );
   const [releaseNotes, setReleaseNotes] = useState(
     settings?.apkReleaseNotes ||
-      'Enhanced real-time security, faster USDT BEP-20 confirmations, modern Android UI animations, and instant transaction notifications.'
+      'Release v2.5.0: Real-time admin order panel with 1-tap customer field copy, top toast alerts, payment method icons, and instant sync.'
   );
   const [forceUpdate, setForceUpdate] = useState(settings?.forceUpdate || false);
   const [isSyncingApk, setIsSyncingApk] = useState(false);
@@ -42,7 +42,7 @@ export const AdminAppRelease: React.FC = () => {
         'x-admin-token': adminToken,
         ...(currentUser?.id ? { 'x-user-id': currentUser.id } : {})
       };
-      const res = await apiFetch('/api/admin/apk/info', { headers });
+      const res = await apiFetch('/api/admin/apk/info', { headers, cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
         if (json.apk) {
@@ -60,11 +60,11 @@ export const AdminAppRelease: React.FC = () => {
 
   useEffect(() => {
     if (settings) {
-      setVersion(settings.appVersion || 'v2.4.1');
+      setVersion(settings.appVersion || 'v2.5.0');
       setDownloadUrl(resolveAbsoluteApkUrl(settings.apkDownloadUrl, settings.appVersion));
       setReleaseNotes(
         settings.apkReleaseNotes ||
-          'Enhanced real-time security, faster USDT BEP-20 confirmations, modern Android UI animations, and instant transaction notifications.'
+          'Release v2.5.0: Real-time admin order panel with 1-tap customer field copy, top toast alerts, payment method icons, and instant sync.'
       );
       setForceUpdate(Boolean(settings.forceUpdate));
     }
@@ -147,7 +147,7 @@ export const AdminAppRelease: React.FC = () => {
                 required
                 value={version}
                 onChange={(e) => setVersion(e.target.value)}
-                placeholder="e.g. v2.4.1"
+                placeholder="e.g. v2.5.0"
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono font-bold text-amber-400 focus:outline-none focus:border-amber-500"
               />
             </div>
@@ -161,7 +161,7 @@ export const AdminAppRelease: React.FC = () => {
                 required
                 value={downloadUrl}
                 onChange={(e) => setDownloadUrl(e.target.value)}
-                placeholder={`${PRODUCTION_APP_URL}/downloads/CryptoEarnGo-latest.apk`}
+                placeholder={`${PRODUCTION_APP_URL}/downloads/CryptoEarnGo-v2.5.0.apk`}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-amber-500"
               />
             </div>
@@ -228,12 +228,25 @@ export const AdminAppRelease: React.FC = () => {
             <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-1">
               <span className="text-[10px] text-slate-500 uppercase font-bold block">Current Live Version</span>
               <span className="text-base font-black text-amber-400 font-mono">
-                {settings?.appVersion || 'v2.4.1'}
+                {settings?.appVersion || 'v2.5.0'}
               </span>
             </div>
 
             <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-1">
-              <span className="text-[10px] text-slate-500 uppercase font-bold block">Bundled App Package</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-slate-500 uppercase font-bold block">Bundled App Package</span>
+                {apkInfo && (
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                      apkInfo.upToDateWithDist
+                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                    }`}
+                  >
+                    {apkInfo.upToDateWithDist ? 'Up-to-date' : 'Rebuild Ready'}
+                  </span>
+                )}
+              </div>
               <span className="text-xs font-bold text-emerald-400 font-mono block truncate">
                 {apkInfo?.bundleScript ? `${apkInfo.bundleScript} (${((apkInfo.sizeBytes || 0) / (1024 * 1024)).toFixed(2)} MB)` : 'Synced & Ready'}
               </span>

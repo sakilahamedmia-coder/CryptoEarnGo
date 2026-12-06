@@ -189,7 +189,7 @@ export const MobileReferral: React.FC = () => {
       try {
         await navigator.share({
           title: 'Join Crypto Earn Go',
-          text: `Sign up with my unique invite link (${refCode}) for a $1.00 USDT welcome bonus & start completing tasks!`,
+          text: `Sign up with my unique invite link (${refCode}) on Crypto Earn Go & start completing tasks!`,
           url: refLink
         });
       } catch {
@@ -377,7 +377,7 @@ export const MobileReferral: React.FC = () => {
           </button>
 
           <a
-            href={`https://wa.me/?text=${encodeURIComponent(`Join me on Crypto Earn Go! Sign up with my unique invite link (${refCode}) to claim a $1.00 USDT welcome bonus and earn daily task rewards: ${refLink}`)}`}
+            href={`https://wa.me/?text=${encodeURIComponent(`Join me on Crypto Earn Go! Sign up with my unique invite link (${refCode}) and start earning daily task rewards: ${refLink}`)}`}
             target="_blank"
             rel="noopener noreferrer"
             className="flex-1 py-2 rounded-xl bg-emerald-600/30 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center space-x-1.5 transition-colors"
@@ -387,7 +387,7 @@ export const MobileReferral: React.FC = () => {
           </a>
 
           <a
-            href={`https://t.me/share/url?url=${encodeURIComponent(refLink)}&text=${encodeURIComponent(`Join me on Crypto Earn Go! Use my invite link (${refCode}) to get $1.00 USDT and start completing tasks.`)}`}
+            href={`https://t.me/share/url?url=${encodeURIComponent(refLink)}&text=${encodeURIComponent(`Join me on Crypto Earn Go! Use my invite link (${refCode}) to get started.`)}`}
             target="_blank"
             rel="noopener noreferrer"
             className="flex-1 py-2 rounded-xl bg-sky-600/30 hover:bg-sky-600/40 text-sky-300 border border-sky-500/30 text-xs font-bold flex items-center justify-center space-x-1.5 transition-colors"

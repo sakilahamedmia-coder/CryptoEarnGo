@@ -83,9 +83,12 @@ export interface AppStrings {
     bep20Verified: string;
     depositSuccess: string;
     withdrawalSuccess: string;
+    depositPending: string;
+    withdrawalPending: string;
     deposit: string;
     withdrawal: string;
     success: string;
+    pending: string;
     noLiveFeed: string;
     userProfileView: string;
   };
@@ -166,8 +169,41 @@ export interface AppStrings {
     offLabel: string;
     totalSpentLabel: string;
     orderConfirmedStatus: string;
+    orderPendingStatus: string;
+    orderCancelledStatus: string;
     shippingToLabel: string;
     variantsAvailable: string;
+    sellerHubTab: string;
+    sellerOrdersSubTab: string;
+    sellerProductsSubTab: string;
+    addSellerProduct: string;
+    editSellerProduct: string;
+    sellerRevenueLabel: string;
+    pendingOrdersLabel: string;
+    listedProductsLabel: string;
+    soldByLabel: string;
+    ownProductLabel: string;
+    escrowHeldNotice: string;
+    escrowRefundedNotice: string;
+    markSuccessBtn: string;
+    cancelRefundBtn: string;
+    confirmSuccessQuestion: string;
+    confirmCancelQuestion: string;
+    noSellerOrdersTitle: string;
+    noSellerOrdersDesc: string;
+    noSellerProductsTitle: string;
+    noSellerProductsDesc: string;
+    collectAmountLabel: string;
+    visualSearchTitle: string;
+    visualSearchSubtitle: string;
+    takePhotoBtn: string;
+    uploadPhotoBtn: string;
+    visualSearching: string;
+    visualFoundLabel: string;
+    visualNotFoundTitle: string;
+    visualNotFoundDesc: string;
+    clearVisualFilter: string;
+    tryAnotherPhoto: string;
   };
   wallet: {
     balanceLabel: string;
@@ -202,6 +238,9 @@ export interface AppStrings {
     estimatedArrival: string;
     confirmationsFee: string;
     depositAmountLabel: string;
+    bdtEquivalent: string;
+    payableInBdt: string;
+    adminRateLabel: string;
     depositHistoryTitle: string;
     noDepositsYet: string;
     withdrawPaused: string;
@@ -339,7 +378,7 @@ export const TRANSLATIONS: Record<AppLanguage, AppStrings> = {
       encryptedSyncReady: 'Encrypted Account Sync Ready',
       signInGoogleSubtitle: 'Sign in with your Google account',
       signInSubtitle: 'Sign in to access your account & wallet',
-      registerSubtitle: 'Create an account & get $1.00 USDT Bonus',
+      registerSubtitle: 'Create a free account to get started',
       signIn: 'Sign In',
       register: 'Register',
       fullName: 'Full Name',
@@ -372,14 +411,17 @@ export const TRANSLATIONS: Record<AppLanguage, AppStrings> = {
       videoGuides: 'Video Guides & Explanations',
       streamedFromCloud: 'Streamed from Cloud',
       liveDepositsWithdrawals: 'Live Deposits & Withdrawals',
-      liveSuccess: 'Live Success',
-      bep20Verified: 'BEP-20 Verified',
+      liveSuccess: 'Real-Time',
+      bep20Verified: 'All Channels Live',
       depositSuccess: 'Deposit Success',
       withdrawalSuccess: 'Withdrawal Success',
+      depositPending: 'Deposit Pending',
+      withdrawalPending: 'Withdrawal Pending',
       deposit: 'Deposit',
       withdrawal: 'Withdrawal',
       success: 'Success',
-      noLiveFeed: 'No approved deposit or withdrawal records found yet.',
+      pending: 'Pending',
+      noLiveFeed: 'No deposit or withdrawal records found yet.',
       userProfileView: 'User Profile View'
     },
     products: {
@@ -459,8 +501,41 @@ export const TRANSLATIONS: Record<AppLanguage, AppStrings> = {
       offLabel: 'OFF',
       totalSpentLabel: 'Total Order Value',
       orderConfirmedStatus: 'Order Confirmed',
+      orderPendingStatus: 'Pending Seller Confirmation',
+      orderCancelledStatus: 'Cancelled · Refunded',
       shippingToLabel: 'Deliver To',
-      variantsAvailable: 'custom options'
+      variantsAvailable: 'custom options',
+      sellerHubTab: 'Seller Hub',
+      sellerOrdersSubTab: 'Incoming Orders',
+      sellerProductsSubTab: 'My Products',
+      addSellerProduct: 'Sell Product',
+      editSellerProduct: 'Edit Product',
+      sellerRevenueLabel: 'Seller Earnings',
+      pendingOrdersLabel: 'Pending Orders',
+      listedProductsLabel: 'My Listings',
+      soldByLabel: 'Seller',
+      ownProductLabel: 'Your Product',
+      escrowHeldNotice: 'Payment safely held until seller marks order successful.',
+      escrowRefundedNotice: 'Order cancelled — full paid amount refunded to your wallet.',
+      markSuccessBtn: 'Mark Success',
+      cancelRefundBtn: 'Cancel & Refund',
+      confirmSuccessQuestion: 'Confirm delivery success & receive payment?',
+      confirmCancelQuestion: 'Cancel order & refund buyer balance?',
+      noSellerOrdersTitle: 'No seller orders yet',
+      noSellerOrdersDesc: 'Orders for your listed products appear directly here instead of the Admin Panel.',
+      noSellerProductsTitle: 'No products listed yet',
+      noSellerProductsDesc: 'Add your own product with price, delivery fee, and custom options to start selling.',
+      collectAmountLabel: 'Receivable',
+      visualSearchTitle: 'Visual Product Search',
+      visualSearchSubtitle: 'Upload a product photo or take a picture to check if it is available on our site.',
+      takePhotoBtn: 'Take Photo',
+      uploadPhotoBtn: 'Upload Photo',
+      visualSearching: 'Scanning photo against our store catalog...',
+      visualFoundLabel: 'Visual Search Match',
+      visualNotFoundTitle: 'Not found on our site',
+      visualNotFoundDesc: 'No matching product for this image was found in our store.',
+      clearVisualFilter: 'Clear Photo Filter',
+      tryAnotherPhoto: 'Try Another Photo'
     },
     wallet: {
       balanceLabel: 'Available Liquid Balance',
@@ -495,6 +570,9 @@ export const TRANSLATIONS: Record<AppLanguage, AppStrings> = {
       estimatedArrival: 'Estimated Arrival',
       confirmationsFee: 'Confirmations & Fee',
       depositAmountLabel: 'Deposit Amount (USDT)',
+      bdtEquivalent: 'Bangla Taka (BDT)',
+      payableInBdt: 'Equivalent in Bangla Taka',
+      adminRateLabel: 'Admin Dollar Rate',
       depositHistoryTitle: 'Your Deposit History',
       noDepositsYet: 'No deposits submitted yet.',
       withdrawPaused: 'Withdrawals Temporarily Paused',
@@ -521,7 +599,7 @@ export const TRANSLATIONS: Record<AppLanguage, AppStrings> = {
     },
     profile: {
       countryRegion: 'Country / Region',
-      vBadgeTitle: 'Colorful V-Badge ($2,000+ Volume)',
+      vBadgeTitle: 'Colorful V-Badge ($200+ Deposit)',
       unlocked: 'Unlocked',
       autoLocked: 'Auto-Locked',
       totalVolume: 'Total Volume',
@@ -630,7 +708,7 @@ export const TRANSLATIONS: Record<AppLanguage, AppStrings> = {
       encryptedSyncReady: 'এনক্রিপ্টেড অ্যাকাউন্ট সিঙ্ক প্রস্তুত',
       signInGoogleSubtitle: 'আপনার Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন',
       signInSubtitle: 'অ্যাকাউন্ট ও ওয়ালেট ব্যবহার করতে সাইন ইন করুন',
-      registerSubtitle: 'নতুন অ্যাকাউন্ট খুলুন ও $1.00 USDT বোনাস পান',
+      registerSubtitle: 'শুরু করতে আপনার ফ্রি অ্যাকাউন্ট তৈরি করুন',
       signIn: 'সাইন ইন',
       register: 'রেজিস্টার',
       fullName: 'পূর্ণ নাম',
@@ -663,14 +741,17 @@ export const TRANSLATIONS: Record<AppLanguage, AppStrings> = {
       videoGuides: 'ভিডিও গাইড ও নির্দেশিকা',
       streamedFromCloud: 'ক্লাউড থেকে সরাসরি',
       liveDepositsWithdrawals: 'লাইভ ডিপোজিট ও উত্তোলন',
-      liveSuccess: 'লাইভ সফল',
-      bep20Verified: 'BEP-20 ভেরিফাইড',
+      liveSuccess: 'রিয়েল-টাইম',
+      bep20Verified: 'সব মাধ্যম লাইভ',
       depositSuccess: 'ডিপোজিট সফল',
       withdrawalSuccess: 'উত্তোলন সফল',
+      depositPending: 'ডিপোজিট প্রসেসিং',
+      withdrawalPending: 'উত্তোলন প্রসেসিং',
       deposit: 'ডিপোজিট',
       withdrawal: 'উত্তোলন',
       success: 'সফল',
-      noLiveFeed: 'এখনো কোনো অনুমোদিত ডিপোজিট বা উত্তোলনের তথ্য পাওয়া যায়নি।',
+      pending: 'অপেক্ষমান',
+      noLiveFeed: 'এখনো কোনো ডিপোজিট বা উত্তোলনের তথ্য পাওয়া যায়নি।',
       userProfileView: 'ইউজার প্রোফাইল'
     },
     products: {
@@ -749,9 +830,42 @@ export const TRANSLATIONS: Record<AppLanguage, AppStrings> = {
       unitPriceLabel: 'একক মূল্য',
       offLabel: 'ছাড়',
       totalSpentLabel: 'মোট অর্ডার মূল্য',
-      orderConfirmedStatus: 'অর্ডার নিশ্চিত',
+      orderConfirmedStatus: 'অর্ডার সফল',
+      orderPendingStatus: 'অপেক্ষমান (বিক্রেতা নিশ্চিত করবেন)',
+      orderCancelledStatus: 'বাতিল · টাকা ফেরত',
       shippingToLabel: 'ডেলিভারি ঠিকানা',
-      variantsAvailable: 'টি কাস্টম অপশন'
+      variantsAvailable: 'টি কাস্টম অপশন',
+      sellerHubTab: 'আমার শপ',
+      sellerOrdersSubTab: 'অর্ডার হিস্টরি',
+      sellerProductsSubTab: 'আমার পণ্য',
+      addSellerProduct: 'নতুন পণ্য যোগ করুন',
+      editSellerProduct: 'পণ্য এডিট করুন',
+      sellerRevenueLabel: 'বিক্রয় আয়',
+      pendingOrdersLabel: 'অপেক্ষমান অর্ডার',
+      listedProductsLabel: 'মোট পণ্য',
+      soldByLabel: 'বিক্রেতা',
+      ownProductLabel: 'আপনার পণ্য',
+      escrowHeldNotice: 'বিক্রেতা অর্ডার সাকসেস করলে পেমেন্ট সম্পন্ন হবে (বাতিল হলে টাকা ফেরত পাবেন)।',
+      escrowRefundedNotice: 'অর্ডার বাতিল করা হয়েছে — পরিশোধিত সম্পূর্ণ টাকা আপনার একাউন্টে ফেরত এসেছে।',
+      markSuccessBtn: 'সাকসেস করুন',
+      cancelRefundBtn: 'বাতিল ও রিফান্ড',
+      confirmSuccessQuestion: 'অর্ডার সাকসেস করে পেমেন্ট আপনার ব্যালেন্সে নেবেন?',
+      confirmCancelQuestion: 'অর্ডার বাতিল করে ক্রেতার টাকা ফেরত দেবেন?',
+      noSellerOrdersTitle: 'এখনো কোনো অর্ডার আসেনি',
+      noSellerOrdersDesc: 'আপনার পণ্যের অর্ডার সরাসরি এখানে চলে আসবে (অ্যাডমিন প্যানেলে নয়)।',
+      noSellerProductsTitle: 'কোনো পণ্য যোগ করা হয়নি',
+      noSellerProductsDesc: 'আপনার নিজের পণ্য, দাম, ডেলিভারি চার্জ ও কাস্টম অপশন দিয়ে বিক্রি শুরু করুন।',
+      collectAmountLabel: 'প্রাপ্য টাকা',
+      visualSearchTitle: 'ছবি দিয়ে প্রোডাক্ট খুঁজুন',
+      visualSearchSubtitle: 'যেকোনো প্রোডাক্টের ছবি তুলুন বা আপলোড করে দেখুন আমাদের সাইটে প্রোডাক্টটি আছে কিনা।',
+      takePhotoBtn: 'ছবি তুলুন (ক্যামেরা)',
+      uploadPhotoBtn: 'ছবি আপলোড করুন',
+      visualSearching: 'আমাদের সাইটের পণ্যের সাথে ছবি মিলিয়ে দেখা হচ্ছে...',
+      visualFoundLabel: 'ছবির সাথে মিল পাওয়া গেছে',
+      visualNotFoundTitle: 'আমাদের সাইটে এই প্রোডাক্টটি পাওয়া যায়নি',
+      visualNotFoundDesc: 'আপলোড করা ছবির সাথে মিলে এমন কোনো পণ্য বর্তমানে আমাদের সাইটে নেই।',
+      clearVisualFilter: 'ফিল্টার সরান',
+      tryAnotherPhoto: 'অন্য ছবি দিয়ে খুঁজুন'
     },
     wallet: {
       balanceLabel: 'ব্যবহারযোগ্য ব্যালেন্স',
@@ -786,6 +900,9 @@ export const TRANSLATIONS: Record<AppLanguage, AppStrings> = {
       estimatedArrival: 'সম্ভাব্য সময়',
       confirmationsFee: 'কনফার্মেশন ও ফি',
       depositAmountLabel: 'ডিপোজিটের পরিমাণ (USDT)',
+      bdtEquivalent: 'বাংলা টাকা (BDT)',
+      payableInBdt: 'বাংলা টাকায় পরিমাণ',
+      adminRateLabel: 'অ্যাডমিন ডলার রেট',
       depositHistoryTitle: 'আপনার ডিপোজিটের ইতিহাস',
       noDepositsYet: 'এখনো কোনো ডিপোজিট জমা দেওয়া হয়নি।',
       withdrawPaused: 'উত্তোলন সাময়িকভাবে বন্ধ আছে',
@@ -812,7 +929,7 @@ export const TRANSLATIONS: Record<AppLanguage, AppStrings> = {
     },
     profile: {
       countryRegion: 'দেশ / অঞ্চল',
-      vBadgeTitle: 'কালারফুল V-ব্যাজ ($2,000+ ভলিউম)',
+      vBadgeTitle: 'কালারফুল V-ব্যাজ ($200+ ডিপোজিট)',
       unlocked: 'আনলকড',
       autoLocked: 'অটো-লকড',
       totalVolume: 'মোট ভলিউম',

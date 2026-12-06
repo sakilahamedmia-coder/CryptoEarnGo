@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import { GoogleGenAI, Type } from '@google/genai';
 import { db } from './data/db.js';
 import {
   getPublicAppBaseUrl,
@@ -80,10 +81,12 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Request logger
-app.use((req, res, next) => {
-  if (!req.path.startsWith('/@') && !req.path.startsWith('/src')) {
-    // console.log(`[${req.method}] ${req.path}`);
+// Request cache-control for API freshness (excluding SSE stream)
+app.use('/api', (req, res, next) => {
+  if (req.path !== '/events') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
   }
   next();
 });
@@ -152,7 +155,7 @@ app.get('/api/settings/public', (req: Request, res: Response) => {
   });
 });
 
-// Real-time public feed of verified/approved deposits & withdrawals (privacy-masked)
+// Real-time public feed of deposits & withdrawals across all channels (bKash, Nagad, Rocket, Upay, Binance, USDT)
 app.get('/api/activity/public-feed', (req: Request, res: Response) => {
   const maskName = (name: string) => {
     const parts = (name || 'User').trim().split(/\s+/);
@@ -167,13 +170,32 @@ app.get('/api/activity/public-feed', (req: Request, res: Response) => {
     return id.length > 6 ? `${id.slice(0, 4)}***${id.slice(-3)}` : id;
   };
 
+  const resolveMethodKey = (net?: string, methodId?: string): string => {
+    const text = `${methodId || ''} ${net || ''}`.toLowerCase();
+    if (text.includes('bkash')) return 'bkash';
+    if (text.includes('nagad')) return 'nagad';
+    if (text.includes('rocket') || text.includes('dbbl')) return 'rocket';
+    if (text.includes('upay')) return 'upay';
+    if (text.includes('binance')) return 'binance';
+    if (text.includes('trc')) return 'trc20';
+    if (text.includes('sol')) return 'sol';
+    if (text.includes('poly') || text.includes('matic')) return 'polygon';
+    if (text.includes('erc')) return 'erc20';
+    return 'bep20';
+  };
+
+  const liveBdtRate = Math.max(1, Number(db.getSettings().bdtExchangeRate || 120));
   const userMap = new Map(db.getUsers().map(u => [u.id, u]));
 
-  const approvedDeposits = db
+  const depositFeed = db
     .getAllDeposits()
-    .filter(d => d.status === 'approved')
+    .filter(d => d.status !== 'rejected')
     .map(d => {
       const u = userMap.get(d.userId);
+      const methodKey = resolveMethodKey(d.network);
+      const appliedRate = Number(d.bdtRate || liveBdtRate);
+      const computedBdt = d.amountBdt ?? Number((d.amount * appliedRate).toFixed(2));
+      const isBdChannel = ['bkash', 'nagad', 'rocket', 'upay'].includes(methodKey);
       return {
         id: d.id,
         type: 'deposit' as const,
@@ -182,17 +204,26 @@ app.get('/api/activity/public-feed', (req: Request, res: Response) => {
         isVerified: Boolean(u?.isVerified),
         hasVolumeVBadge: Boolean(u?.hasVolumeVBadge),
         amount: d.amount,
+        amountBdt: computedBdt,
+        bdtRate: appliedRate,
+        currency: isBdChannel ? ('BDT' as const) : ('USDT' as const),
+        methodId: methodKey,
         network: d.network || 'USDT BEP-20',
-        status: 'Success' as const,
+        status: d.status === 'approved' ? ('Success' as const) : ('Pending' as const),
         timestamp: d.processedAt || d.createdAt
       };
     });
 
-  const approvedWithdrawals = db
+  const withdrawalFeed = db
     .getAllWithdrawals()
-    .filter(w => w.status === 'approved')
+    .filter(w => w.status !== 'rejected')
     .map(w => {
       const u = userMap.get(w.userId);
+      const methodKey = resolveMethodKey(w.network, w.methodId);
+      const appliedRate = Number(w.bdtRate || liveBdtRate);
+      const computedBdt = w.amountBdt ?? Number((w.amount * appliedRate).toFixed(2));
+      const isBdChannel =
+        w.currency === 'BDT' || ['bkash', 'nagad', 'rocket', 'upay'].includes(methodKey);
       return {
         id: w.id,
         type: 'withdrawal' as const,
@@ -201,13 +232,17 @@ app.get('/api/activity/public-feed', (req: Request, res: Response) => {
         isVerified: Boolean(u?.isVerified),
         hasVolumeVBadge: Boolean(u?.hasVolumeVBadge),
         amount: w.amount,
+        amountBdt: computedBdt,
+        bdtRate: appliedRate,
+        currency: isBdChannel ? ('BDT' as const) : ('USDT' as const),
+        methodId: methodKey,
         network: w.network || 'USDT BEP-20',
-        status: 'Success' as const,
+        status: w.status === 'approved' ? ('Success' as const) : ('Pending' as const),
         timestamp: w.processedAt || w.createdAt
       };
     });
 
-  const feed = [...approvedDeposits, ...approvedWithdrawals].sort(
+  const feed = [...depositFeed, ...withdrawalFeed].sort(
     (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
   );
 
@@ -477,6 +512,7 @@ app.get('/api/user/:userId/full-data', (req: Request, res: Response) => {
   if (!user) return res.status(404).json({ error: 'User not found' });
 
   const orders = db.getUserOrders(user.id);
+  const sellerOrders = user.isVerified && user.status === 'active' ? db.getSellerOrders(user.id) : [];
   const deposits = db.getUserDeposits(user.id);
   const withdrawals = db.getUserWithdrawals(user.id);
   const transactions = db.getUserTransactions(user.id);
@@ -491,6 +527,7 @@ app.get('/api/user/:userId/full-data', (req: Request, res: Response) => {
   res.json({
     user,
     orders,
+    sellerOrders,
     deposits,
     withdrawals,
     transactions,
@@ -775,6 +812,240 @@ app.post('/api/orders/:orderId/claim', (req: Request, res: Response) => {
   }
 });
 
+app.post('/api/products/visual-search', async (req: Request, res: Response) => {
+  try {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      return res.status(503).json({
+        error:
+          'Visual product search requires GEMINI_API_KEY in Settings > Secrets. Please check your API key configuration.'
+      });
+    }
+
+    const rawBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64.trim() : '';
+    const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim().toLowerCase() : 'image/jpeg';
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
+    const mimeType = allowedMimes.includes(rawMime) ? (rawMime === 'image/jpg' ? 'image/jpeg' : rawMime) : '';
+
+    if (!mimeType) {
+      return res.status(400).json({ error: 'Unsupported image type. Please upload JPG, PNG, or WebP.' });
+    }
+
+    const cleanBase64 = rawBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+    if (!cleanBase64 || cleanBase64.length < 32) {
+      return res.status(400).json({ error: 'Please provide a valid product image.' });
+    }
+    if (cleanBase64.length > 5_500_000) {
+      return res.status(400).json({ error: 'Image is too large. Please upload a photo under 4 MB.' });
+    }
+
+    const activeProducts = db
+      .getProducts()
+      .filter((p) => p.isAvailable !== false)
+      .slice(0, 80);
+
+    const catalogSummary = activeProducts.map((p) => ({
+      id: p.id,
+      title: p.title,
+      category: p.category,
+      description: (p.description || '').slice(0, 180),
+      features: Array.isArray(p.features) ? p.features.slice(0, 4) : [],
+      price: p.price
+    }));
+
+    if (catalogSummary.length === 0) {
+      return res.json({
+        detectedProduct: 'Product',
+        matchedProductIds: [],
+        matchSummary: 'Our store currently has no listed products.'
+      });
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build'
+        }
+      }
+    });
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType,
+              data: cleanBase64
+            }
+          },
+          {
+            text:
+              'Look closely at the uploaded photo and identify the main product or item shown. ' +
+              'Then check the provided store catalog JSON below to see if our site carries the same product or a closely matching product of the exact same type/category.\n' +
+              'Be honest and accurate: ONLY include product IDs in matchedProductIds if they genuinely match the item in the image (for example, smartwatch matches smartwatch, wireless earbuds match earbuds, backpack matches backpack, sneakers match sneakers, keyboard matches keyboard). If none of the catalog items match the photo, return an empty array [].\n\n' +
+              `Store Catalog:\n${JSON.stringify(catalogSummary)}`
+          }
+        ]
+      },
+      config: {
+        systemInstruction:
+          'You are an accurate e-commerce visual product matcher. Respond strictly in JSON matching the schema. Keep detectedProduct concise (2-5 words) and matchSummary concise (1 short sentence).',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            detectedProduct: {
+              type: Type.STRING,
+              description: 'Concise name of the product pictured in the uploaded photo.'
+            },
+            matchedProductIds: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: 'Ordered IDs of matching products from the store catalog, or [] if none match.'
+            },
+            matchSummary: {
+              type: Type.STRING,
+              description: 'Brief 1-sentence summary stating whether matching products were found on the site.'
+            }
+          }
+        }
+      }
+    });
+
+    const parsed = JSON.parse((response.text ?? '{}').trim() || '{}');
+    const validIds = new Set(activeProducts.map((p) => p.id));
+    const matchedProductIds: string[] = Array.isArray(parsed.matchedProductIds)
+      ? Array.from(
+          new Set(
+            parsed.matchedProductIds
+              .filter((id: unknown): id is string => typeof id === 'string' && validIds.has(id))
+          )
+        )
+      : [];
+
+    res.json({
+      detectedProduct:
+        typeof parsed.detectedProduct === 'string' && parsed.detectedProduct.trim()
+          ? parsed.detectedProduct.trim()
+          : 'Uploaded Item',
+      matchedProductIds,
+      matchSummary:
+        typeof parsed.matchSummary === 'string' && parsed.matchSummary.trim()
+          ? parsed.matchSummary.trim()
+          : matchedProductIds.length > 0
+            ? `Found ${matchedProductIds.length} matching product(s) on our site.`
+            : 'No matching product found on our site.'
+    });
+  } catch (err: any) {
+    const rawMsg = String(err?.message || 'Visual product search failed.');
+    const statusCode =
+      rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('400')
+        ? 400
+        : rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('403')
+          ? 403
+          : rawMsg.includes('RESOURCE_EXHAUSTED') || rawMsg.includes('429')
+            ? 429
+            : rawMsg.includes('NOT_FOUND') || rawMsg.includes('404')
+              ? 404
+              : 500;
+    res.status(statusCode).json({ error: rawMsg });
+  }
+});
+
+// ==========================================
+// 4B. VERIFIED SELLER MARKETPLACE & ESCROW ORDERS
+// ==========================================
+function resolveSellerCallerId(req: Request, explicitId?: unknown): string {
+  const headerId = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'].trim() : '';
+  const bodyOrParamId = typeof explicitId === 'string' ? explicitId.trim() : '';
+  if (headerId && bodyOrParamId && headerId !== bodyOrParamId) {
+    throw new Error('Unauthorized: Seller identity mismatch.');
+  }
+  const effectiveId = bodyOrParamId || headerId;
+  if (!effectiveId) {
+    throw new Error('Authentication required.');
+  }
+  return effectiveId;
+}
+
+app.get('/api/seller/orders/:sellerId', (req: Request, res: Response) => {
+  try {
+    const sellerId = resolveSellerCallerId(req, req.params.sellerId);
+    const orders = db.getSellerOrders(sellerId);
+    res.json({ orders });
+  } catch (err: any) {
+    const msg = err?.message || 'Could not load seller orders';
+    const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.post('/api/seller/products', (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const sellerId = resolveSellerCallerId(req, body.sellerId);
+    const product = db.addSellerProduct(sellerId, {
+      ...body,
+      price: Number(body.price),
+      ...(body.originalPrice !== undefined && body.originalPrice !== '' && body.originalPrice !== null
+        ? { originalPrice: Number(body.originalPrice) }
+        : { originalPrice: null }),
+      ...(body.deliveryCharge !== undefined && body.deliveryCharge !== '' && body.deliveryCharge !== null
+        ? { deliveryCharge: Number(body.deliveryCharge) }
+        : { deliveryCharge: null })
+    });
+    res.json({ success: true, product });
+  } catch (err: any) {
+    const msg = err?.message || 'Could not create seller product';
+    const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.put('/api/seller/products/:id', (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const sellerId = resolveSellerCallerId(req, body.sellerId);
+    const product = db.updateSellerProduct(sellerId, req.params.id, body);
+    res.json({ success: true, product });
+  } catch (err: any) {
+    const msg = err?.message || 'Could not update seller product';
+    const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.delete('/api/seller/products/:id', (req: Request, res: Response) => {
+  try {
+    const sellerId = resolveSellerCallerId(req, req.body?.sellerId || req.query?.sellerId);
+    const deleted = db.deleteSellerProduct(sellerId, req.params.id);
+    res.json({ success: deleted });
+  } catch (err: any) {
+    const msg = err?.message || 'Could not delete seller product';
+    const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.post('/api/seller/orders/:orderId/action', (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const sellerId = resolveSellerCallerId(req, body.sellerId);
+    const action = body.action === 'cancel' ? 'cancel' : body.action === 'complete' ? 'complete' : null;
+    if (!action) {
+      return res.status(400).json({ error: 'Invalid action. Use "complete" or "cancel".' });
+    }
+    const result = db.resolveSellerOrder(sellerId, req.params.orderId, action);
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    const msg = err?.message || 'Could not process seller order action';
+    const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
+    res.status(status).json({ error: msg });
+  }
+});
+
 // ==========================================
 // 5. DEPOSITS
 // ==========================================
@@ -883,7 +1154,7 @@ app.get('/api/referrals/validate/:code', (req: Request, res: Response) => {
     referralCode: referrer ? referrer.referralCode : null,
     firstTaskBonusPercent: settings.firstTaskBonusPercent ?? 20,
     commissionPercent: settings.referralCommissionPercent ?? 10,
-    appVersion: settings.appVersion || 'v2.4.1',
+    appVersion: settings.appVersion || 'v2.5.0',
     apkDownloadUrl: resolveAbsoluteApkUrl(settings.apkDownloadUrl, settings.appVersion, baseUrl),
     apkReleaseNotes: settings.apkReleaseNotes,
     tracking
@@ -1036,7 +1307,7 @@ app.get('/api/admin/users/:userId/ledger', (req: Request, res: Response) => {
     transactions: db.getUserTransactions(userId),
     deposits: db.getUserDeposits(userId),
     withdrawals: db.getUserWithdrawals(userId),
-    orders: db.getUserOrders(userId),
+    orders: db.getUserOrders(userId).filter((o) => !o.sellerId),
     referrals: db.getUserReferrals(userId),
     claims: db.getUserClaims(userId)
   });
@@ -1091,6 +1362,20 @@ app.delete('/api/admin/product-comments/:commentId', (req: Request, res: Respons
 
 app.get('/api/admin/orders', (req: Request, res: Response) => {
   res.json({ orders: db.getAllOrders() });
+});
+
+app.post('/api/admin/orders/:id/action', (req: Request, res: Response) => {
+  try {
+    const action = req.body?.action === 'cancel' ? 'cancel' : req.body?.action === 'complete' ? 'complete' : null;
+    if (!action) {
+      return res.status(400).json({ error: 'Valid action ("complete" or "cancel") is required.' });
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : undefined;
+    const result = db.resolveAdminOrder(req.params.id, action, reason);
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Could not update order status' });
+  }
 });
 
 // Financial Management: Deposits Queue

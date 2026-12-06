@@ -23,6 +23,7 @@ import { DepositNetworkConfig, WithdrawalMethodConfig, PaymentMethodBadge } from
 import { DepositMarketLogo } from '../DepositMarketLogo';
 import { VerifiedBadge } from '../VerifiedBadge';
 import { VolumeVBadge } from '../VolumeVBadge';
+import { AccountBalanceBanner } from './AccountBalanceBanner';
 import {
   PaymentBadgeChip,
   PaymentMethodSvg,
@@ -279,11 +280,20 @@ export const MobileWallet: React.FC = () => {
     submitWithdrawal,
     addToast,
     setIsAuthModalOpen,
+    walletFocusTab,
+    setWalletFocusTab,
     t,
     tr
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'deposit' | 'withdraw' | 'agent'>('deposit');
+
+  useEffect(() => {
+    if (walletFocusTab) {
+      setActiveTab(walletFocusTab);
+      setWalletFocusTab(null);
+    }
+  }, [walletFocusTab, setWalletFocusTab]);
   const [depositChannel, setDepositChannel] = useState<'usdt' | 'binance' | 'bd'>('usdt');
   const [selectedNetworkId, setSelectedNetworkId] = useState<string>('BEP20');
   const [selectedBinanceId, setSelectedBinanceId] = useState<string>('BINANCE_PAY');
@@ -623,38 +633,28 @@ export const MobileWallet: React.FC = () => {
 
   return (
     <div className="pb-24 space-y-4 px-3 pt-3">
-      {/* 1. BALANCE OVERVIEW CARD */}
-      <div className="rounded-2xl bg-gradient-to-br from-slate-900 via-slate-850 to-slate-900 border border-slate-800 p-4 shadow-xl">
-        <div className="flex items-center justify-between">
-          <div className="space-y-0.5">
-            <span className="text-[11px] font-bold text-amber-400 flex items-center space-x-1.5">
-              <UsdtLogo className="w-4 h-4 shrink-0" />
-              <span>USDT TetherUS · Multi-Chain</span>
-            </span>
-            <div className="text-2xl font-black text-white tabular-nums">
-              ${currentUser ? currentUser.balance.toFixed(2) : '0.00'}{' '}
-              <span className="text-sm font-bold text-amber-400">USDT</span>
-            </div>
-            <span className="text-[11px] text-slate-400">{t.wallet.balanceLabel}</span>
-          </div>
+      {/* 1. ACCOUNT BALANCE BANNER & SUMMARY */}
+      <div className="space-y-2.5">
+        <AccountBalanceBanner onWithdrawClick={() => setActiveTab('withdraw')} />
 
-          <div className="w-12 h-12 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-center">
-            <UsdtLogo className="w-8 h-8" />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 mt-4 pt-3 border-t border-slate-800">
-          <div className="bg-slate-950/70 rounded-xl p-2.5 border border-slate-800">
+        <div className="grid grid-cols-2 gap-2">
+          <div className="bg-slate-900 rounded-xl p-2.5 border border-slate-800">
             <span className="text-[10px] text-slate-400 block font-medium">{t.wallet.totalDeposited}</span>
-            <span className="text-xs font-black text-emerald-400 tabular-nums">
+            <span className="text-xs font-black text-emerald-400 tabular-nums block">
               ${currentUser ? currentUser.totalDeposited.toFixed(2) : '0.00'} USDT
             </span>
+            <span className="text-[10px] font-bold text-emerald-300/80 tabular-nums block mt-0.5">
+              ≈ ৳{currentUser ? (currentUser.totalDeposited * bdtRate).toLocaleString(undefined, { maximumFractionDigits: 2 }) : '0'} BDT
+            </span>
           </div>
 
-          <div className="bg-slate-950/70 rounded-xl p-2.5 border border-slate-800">
+          <div className="bg-slate-900 rounded-xl p-2.5 border border-slate-800">
             <span className="text-[10px] text-slate-400 block font-medium">{t.wallet.totalWithdrawn}</span>
-            <span className="text-xs font-black text-slate-300 tabular-nums">
+            <span className="text-xs font-black text-slate-300 tabular-nums block">
               ${currentUser ? currentUser.totalWithdrawn.toFixed(2) : '0.00'} USDT
+            </span>
+            <span className="text-[10px] font-bold text-slate-400 tabular-nums block mt-0.5">
+              ≈ ৳{currentUser ? (currentUser.totalWithdrawn * bdtRate).toLocaleString(undefined, { maximumFractionDigits: 2 }) : '0'} BDT
             </span>
           </div>
         </div>
@@ -826,11 +826,9 @@ export const MobileWallet: React.FC = () => {
                     <span className="text-xs font-black text-[#F0B90B] tabular-nums">
                       {minDeposit} USDT
                     </span>
-                    {depositChannel === 'bd' && (
-                      <span className="text-[10px] text-emerald-400 font-bold block tabular-nums">
-                        ৳{(minDeposit * bdtRate).toLocaleString()}
-                      </span>
-                    )}
+                    <span className="text-[10px] text-emerald-400 font-bold block tabular-nums">
+                      ৳{(minDeposit * bdtRate).toLocaleString()} BDT
+                    </span>
                   </div>
                 </div>
 
@@ -1018,16 +1016,16 @@ export const MobileWallet: React.FC = () => {
                   <div className="flex items-center justify-between px-3 py-2.5">
                     <span className="text-slate-400">{t.wallet.minimumDeposit}</span>
                     <span className="font-black text-[#F0B90B] tabular-nums">
-                      {minDeposit.toFixed(2)} USDT
-                      {depositChannel === 'bd' && ` (৳${(minDeposit * bdtRate).toLocaleString()} BDT)`}
+                      {minDeposit.toFixed(2)} USDT{' '}
+                      <span className="text-emerald-400 font-bold">
+                        (৳{(minDeposit * bdtRate).toLocaleString()} BDT)
+                      </span>
                     </span>
                   </div>
-                  {depositChannel === 'bd' && (
-                    <div className="flex items-center justify-between px-3 py-2.5">
-                      <span className="text-slate-400">{t.wallet.exchangeRate}</span>
-                      <span className="font-bold text-emerald-400 tabular-nums">1 USDT = ৳{bdtRate} BDT</span>
-                    </div>
-                  )}
+                  <div className="flex items-center justify-between px-3 py-2.5">
+                    <span className="text-slate-400">{t.wallet.exchangeRate}</span>
+                    <span className="font-bold text-emerald-400 tabular-nums">1 USDT = ৳{bdtRate} BDT</span>
+                  </div>
                   <div className="flex items-center justify-between px-3 py-2.5">
                     <span className="text-slate-400 flex items-center space-x-1">
                       <Clock className="w-3.5 h-3.5 text-emerald-400" />
@@ -1168,15 +1166,13 @@ export const MobileWallet: React.FC = () => {
                 {/* Submission Form */}
                 <form onSubmit={handleDepositSubmit} className="space-y-3 pt-1">
                   <div>
-                    <div className="flex items-center justify-between mb-1">
+                    <div className="flex items-center justify-between gap-2 mb-1">
                       <label className="text-[11px] font-bold text-slate-300">
                         {t.wallet.depositAmountLabel} — {t.wallet.minimum} {minDeposit} USDT
                       </label>
-                      {depositChannel === 'bd' && (
-                        <span className="text-[11px] font-black text-emerald-400 tabular-nums">
-                          {tr('Payable:', 'প্রদেয়:')} ৳{Math.max(0, Math.round((Number(depositAmount) || 0) * bdtRate)).toLocaleString()} BDT
-                        </span>
-                      )}
+                      <span className="text-[11px] font-black text-emerald-400 tabular-nums shrink-0">
+                        ৳{Math.max(0, Number(((Number(depositAmount) || 0) * bdtRate).toFixed(2))).toLocaleString()} BDT
+                      </span>
                     </div>
                     <div className="relative">
                       <DollarSign className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -1190,6 +1186,14 @@ export const MobileWallet: React.FC = () => {
                         placeholder={`${t.wallet.minimum} ${minDeposit} USDT`}
                         className="w-full min-h-[44px] bg-[#0B0E11] border border-[#2B3139] rounded-xl pl-9 pr-3 py-2 text-xs text-white tabular-nums placeholder-slate-500 focus:outline-none focus:border-[#F0B90B]"
                       />
+                    </div>
+                    <div className="mt-1.5 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-300 font-semibold">
+                        {t.wallet.payableInBdt} ({t.wallet.adminRateLabel}: $1 = ৳{bdtRate})
+                      </span>
+                      <span className="font-black text-emerald-400 tabular-nums shrink-0">
+                        ৳{Math.max(0, Number(((Number(depositAmount) || 0) * bdtRate).toFixed(2))).toLocaleString()} BDT
+                      </span>
                     </div>
                   </div>
 
@@ -1231,17 +1235,23 @@ export const MobileWallet: React.FC = () => {
                     }`}
                   >
                     <DepositMarketLogo network={activeNetwork} className="w-4 h-4 shrink-0 rounded" />
-                    <span>
+                    <span className="tabular-nums">
                       {isSubmittingDeposit
                         ? tr('Submitting...', 'জমা হচ্ছে...')
                         : depositChannel === 'bd'
                         ? tr(
-                            `Submit ${activeNetwork.shortLabel} Deposit (৳${Math.max(0, Math.round((Number(depositAmount) || 0) * bdtRate)).toLocaleString()})`,
-                            `${activeNetwork.shortLabel} ডিপোজিট জমা দিন (৳${Math.max(0, Math.round((Number(depositAmount) || 0) * bdtRate)).toLocaleString()})`
+                            `Submit ${activeNetwork.shortLabel} Deposit (৳${Math.max(0, Number(((Number(depositAmount) || 0) * bdtRate).toFixed(2))).toLocaleString()} BDT)`,
+                            `${activeNetwork.shortLabel} ডিপোজিট জমা দিন (৳${Math.max(0, Number(((Number(depositAmount) || 0) * bdtRate).toFixed(2))).toLocaleString()} টাকা)`
                           )
                         : depositChannel === 'binance'
-                        ? tr('Submit Binance Deposit', 'Binance ডিপোজিট জমা দিন')
-                        : tr(`Submit ${activeNetwork.shortLabel} Deposit`, `${activeNetwork.shortLabel} ডিপোজিট জমা দিন`)}
+                        ? tr(
+                            `Submit Binance Deposit (৳${Math.max(0, Number(((Number(depositAmount) || 0) * bdtRate).toFixed(2))).toLocaleString()} BDT)`,
+                            `Binance ডিপোজিট জমা দিন (৳${Math.max(0, Number(((Number(depositAmount) || 0) * bdtRate).toFixed(2))).toLocaleString()} টাকা)`
+                          )
+                        : tr(
+                            `Submit ${activeNetwork.shortLabel} Deposit (৳${Math.max(0, Number(((Number(depositAmount) || 0) * bdtRate).toFixed(2))).toLocaleString()} BDT)`,
+                            `${activeNetwork.shortLabel} ডিপোজিট জমা দিন (৳${Math.max(0, Number(((Number(depositAmount) || 0) * bdtRate).toFixed(2))).toLocaleString()} টাকা)`
+                          )}
                     </span>
                   </button>
                 </form>
@@ -1256,41 +1266,56 @@ export const MobileWallet: React.FC = () => {
             </h4>
             {userDeposits.length > 0 ? (
               <div className="space-y-2">
-                {userDeposits.map((dep) => (
-                  <div
-                    key={dep.id}
-                    className="rounded-xl bg-slate-900 border border-slate-800 p-3 space-y-1.5 text-xs shadow-md"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center space-x-2">
-                        <DepositMarketLogo network={dep.network} className="w-5 h-5 shrink-0" />
-                        <span className="font-extrabold text-white text-sm tabular-nums">
-                          +${dep.amount.toFixed(2)} USDT
+                {userDeposits.map((dep) => {
+                  const depRate = dep.bdtRate && dep.bdtRate > 0 ? dep.bdtRate : bdtRate;
+                  const depBdt =
+                    typeof dep.amountBdt === 'number'
+                      ? dep.amountBdt
+                      : Number((dep.amount * depRate).toFixed(2));
+                  return (
+                    <div
+                      key={dep.id}
+                      className="rounded-xl bg-slate-900 border border-slate-800 p-3 space-y-1.5 text-xs shadow-md"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center space-x-2 min-w-0">
+                          <DepositMarketLogo network={dep.network} className="w-6 h-6 shrink-0" />
+                          <div className="min-w-0">
+                            <span className="font-extrabold text-white text-sm tabular-nums block">
+                              +${dep.amount.toFixed(2)} USDT
+                            </span>
+                            <span className="text-[11px] font-bold text-emerald-400 tabular-nums block">
+                              +৳{depBdt.toLocaleString(undefined, { maximumFractionDigits: 2 })} BDT{' '}
+                              <span className="text-[10px] font-medium text-slate-400">
+                                ($1 = ৳{depRate})
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[11px] font-bold text-right shrink-0 ${
+                            dep.status === 'approved'
+                              ? 'text-emerald-400'
+                              : dep.status === 'pending'
+                              ? 'text-amber-400'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {dep.status.toUpperCase()} · {dep.network || 'USDT BEP-20'}
                         </span>
                       </div>
-                      <span
-                        className={`text-[11px] font-bold ${
-                          dep.status === 'approved'
-                            ? 'text-emerald-400'
-                            : dep.status === 'pending'
-                            ? 'text-amber-400'
-                            : 'text-rose-400'
-                        }`}
-                      >
-                        {dep.status.toUpperCase()} · {dep.network || 'USDT BEP-20'}
-                      </span>
-                    </div>
 
-                    <div className="text-[10px] font-mono text-slate-400 truncate">
-                      Tx: {dep.txHash}
-                    </div>
+                      <div className="text-[10px] font-mono text-slate-400 truncate">
+                        Tx: {dep.txHash}
+                      </div>
 
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-800/80">
-                      <span>{new Date(dep.createdAt).toLocaleString()}</span>
-                      {dep.notes && <span className="text-slate-300 truncate max-w-[160px]">{dep.notes}</span>}
+                      <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-800/80">
+                        <span>{new Date(dep.createdAt).toLocaleString()}</span>
+                        {dep.notes && <span className="text-slate-300 truncate max-w-[170px]">{dep.notes}</span>}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="text-center py-6 bg-slate-900/40 rounded-xl border border-slate-800 text-xs text-slate-500">
@@ -1371,7 +1396,10 @@ export const MobileWallet: React.FC = () => {
                         </div>
                         <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
                           <span>
-                            Min Deposit: <strong className="text-[#F0B90B]">{net.minDeposit} USDT</strong>
+                            Min Deposit:{' '}
+                            <strong className="text-[#F0B90B]">
+                              {net.minDeposit} USDT (৳{(net.minDeposit * bdtRate).toLocaleString()} BDT)
+                            </strong>
                           </span>
                           <span>·</span>
                           <span>
@@ -1798,18 +1826,23 @@ export const MobileWallet: React.FC = () => {
                           />
                         </div>
 
-                        <div className="min-w-0">
-                          <div className="flex items-center space-x-1.5 flex-wrap">
-                            <span className="text-sm font-black text-white truncate">
-                              {agent.name}
-                            </span>
-                            <VerifiedBadge size="sm" variant="colorful" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center space-x-1.5 flex-wrap min-w-0">
+                              <span className="text-sm font-black text-white truncate">
+                                {agent.name}
+                              </span>
+                              <VerifiedBadge size="sm" variant="colorful" />
+                              {agent.hasVolumeVBadge && <VolumeVBadge size="sm" />}
+                            </div>
                             {agent.isVerified && agent.country && (
-                              <span title={getCountryByCode(agent.country)?.name || agent.country}>
+                              <span
+                                className="shrink-0"
+                                title={getCountryByCode(agent.country)?.name || agent.country}
+                              >
                                 <CountryFlag code={agent.country} className="w-5 h-3.5" />
                               </span>
                             )}
-                            {agent.hasVolumeVBadge && <VolumeVBadge size="sm" />}
                           </div>
 
                           <div className="flex items-center space-x-2 mt-1">

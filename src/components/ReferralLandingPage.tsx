@@ -105,7 +105,7 @@ export const ReferralLandingPage: React.FC<ReferralLandingPageProps> = ({ code }
     };
   }, [cleanCode, trackReferralEvent]);
 
-  const appVersion = info?.appVersion || settings?.appVersion || 'v2.4.1';
+  const appVersion = info?.appVersion || settings?.appVersion || 'v2.5.0';
   const rawApkUrl = info?.apkDownloadUrl || settings?.apkDownloadUrl;
   const baseTrackedApkUrl = buildTrackedApkDownloadUrl(
     rawApkUrl,
@@ -127,7 +127,7 @@ export const ReferralLandingPage: React.FC<ReferralLandingPageProps> = ({ code }
   const commissionPercent = info?.commissionPercent ?? settings?.referralCommissionPercent ?? 10;
   const isValidInvite = info?.valid ?? true;
   const referrerName = info?.referrerName || 'Verified Member';
-  const apkFileName = `CryptoEarnGo-${appVersion.replace(/[^a-zA-Z0-9._-]/g, '') || 'v2.4.1'}.apk`;
+  const apkFileName = `CryptoEarnGo-${appVersion.replace(/[^a-zA-Z0-9._-]/g, '') || 'v2.5.0'}.apk`;
   const shareUrl = buildReferralUrl(cleanCode, info?.publicAppUrl);
 
   const handleCopyCode = async () => {
@@ -208,7 +208,7 @@ export const ReferralLandingPage: React.FC<ReferralLandingPageProps> = ({ code }
                       <span aria-hidden="true">·</span>
                       <span className="font-mono text-[#F0B90B]">Code {cleanCode}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="text-[#0ECB81] font-semibold">$1.00 USDT Welcome Bonus</span>
+                      <span className="text-[#0ECB81] font-semibold">Instant Account Activation</span>
                     </>
                   ) : (
                     <>
@@ -216,7 +216,7 @@ export const ReferralLandingPage: React.FC<ReferralLandingPageProps> = ({ code }
                       <span aria-hidden="true">·</span>
                       <span>Version {appVersion}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="text-[#0ECB81] font-semibold">$1.00 USDT Welcome Bonus</span>
+                      <span className="text-[#0ECB81] font-semibold">Instant Account Activation</span>
                     </>
                   )}
                 </div>
@@ -298,9 +298,9 @@ export const ReferralLandingPage: React.FC<ReferralLandingPageProps> = ({ code }
 
                     <div className="text-right shrink-0">
                       <span className="text-[11px] uppercase tracking-wider text-[#848E9C] font-semibold block">
-                        Welcome Gift
+                        Starting Balance
                       </span>
-                      <span className="text-base font-black text-[#0ECB81] tabular-nums">+$1.00 USDT</span>
+                      <span className="text-base font-black text-white tabular-nums">$0.00 USDT</span>
                     </div>
                   </div>
 
@@ -332,8 +332,8 @@ export const ReferralLandingPage: React.FC<ReferralLandingPageProps> = ({ code }
                   {/* Rewards Breakdown */}
                   <div className="divide-y divide-[#2B3139] border-t border-[#2B3139] pt-1 text-sm">
                     <div className="py-2.5 flex items-center justify-between">
-                      <span className="text-[#848E9C]">Sign-Up Bonus</span>
-                      <span className="font-bold text-white tabular-nums">$1.00 USDT</span>
+                      <span className="text-[#848E9C]">Sign-Up Balance</span>
+                      <span className="font-bold text-white tabular-nums">$0.00 USDT</span>
                     </div>
                     <div className="py-2.5 flex items-center justify-between">
                       <span className="text-[#848E9C]">1st Task Referral Reward</span>
@@ -454,7 +454,7 @@ export const ReferralLandingPage: React.FC<ReferralLandingPageProps> = ({ code }
                 </div>
                 <h3 className="text-base font-bold text-white">Register with Code {cleanCode}</h3>
                 <p className="text-sm text-[#848E9C] leading-relaxed">
-                  Create your account using invite code <strong className="text-white">{cleanCode}</strong> to receive an instant $1.00 USDT welcome bonus.
+                  Create your free account using invite code <strong className="text-white">{cleanCode}</strong> to get started right away.
                 </p>
               </div>
 

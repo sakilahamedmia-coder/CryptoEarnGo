@@ -1,7 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { VerifiedBadge } from '../VerifiedBadge';
-import { VolumeVBadge, VOLUME_VBADGE_THRESHOLD } from '../VolumeVBadge';
+import { VolumeVBadge } from '../VolumeVBadge';
+import { AccountBalanceBanner } from './AccountBalanceBanner';
 import {
   PAYMENT_METHOD_OPTIONS,
   WALLET_REGIONS,
@@ -13,7 +14,6 @@ import {
 } from '../PaymentMethodLogos';
 import { PaymentMethodBadge, CompanyLicenseDocument } from '../../types';
 import { CountrySelector, CountryFlag, getCountryByCode } from '../CountrySelector';
-import { LanguageToggle } from '../LanguageToggle';
 import {
   User as UserIcon,
   Moon,
@@ -23,7 +23,6 @@ import {
   MessageCircle,
   Send,
   Package,
-  Users,
   Copy,
   Check,
   ChevronRight,
@@ -75,12 +74,13 @@ export const MobileProfile: React.FC = () => {
     userDeposits,
     userWithdrawals,
     userTransactions,
-    userOrders,
     refreshAllData,
     openProfileAdminPanel,
     t,
     tr
   } = useApp();
+
+  const bdtRate = Math.max(1, Number(settings?.bdtExchangeRate || 120));
 
   const [copiedId, setCopiedId] = useState(false);
   const [showSwitchModal, setShowSwitchModal] = useState(false);
@@ -226,51 +226,9 @@ export const MobileProfile: React.FC = () => {
     }
   };
 
-  // ==========================================
-  // FINANCIAL LEDGER (Money In & Out Tracker)
-  // ==========================================
-  // 1. Calculate Inflow (Income)
-  const approvedDepositsTotal = (userDeposits || [])
-    .filter(d => d.status === 'approved')
-    .reduce((sum, d) => sum + (d.amount || 0), 0);
-
-  const referralEarningsTotal = currentUser?.referralEarnings || 0;
-  const taskRewardsTotal = (userTransactions || [])
-    .filter(t => (t.type === 'reward_claim' || t.type === 'daily_checkin') && t.status === 'completed')
-    .reduce((sum, t) => sum + Math.abs(t.amount || 0), 0);
-
-  // Total Money In
-  const totalMoneyIn = approvedDepositsTotal + referralEarningsTotal + taskRewardsTotal;
-
-  // 2. Calculate Outflow (Expenses)
-  const approvedWithdrawalsTotal = (userWithdrawals || [])
-    .filter(w => w.status === 'approved')
-    .reduce((sum, w) => sum + (w.amount || 0), 0);
-
-  const purchasesTotal = (userOrders || [])
-    .filter(o => o.status === 'completed')
-    .reduce((sum, o) => sum + (o.productPrice || 0), 0);
-
-  // Total Money Out
-  const totalMoneyOut = approvedWithdrawalsTotal + purchasesTotal;
-
-  // Net Cash Flow
-  const netFlow = totalMoneyIn - totalMoneyOut;
-
-  // $2,000+ Transaction Volume V-Badge Milestone (authoritative from server or computed floor)
-  const completedTxVolume = (userTransactions || [])
-    .filter(t => t.status === 'completed')
-    .reduce((sum, t) => sum + Math.abs(t.amount || 0), 0);
-  const currentTxVolume = Number(
-    Math.max(
-      currentUser?.totalTransactionVolume || 0,
-      completedTxVolume,
-      (currentUser?.totalDeposited || 0) + (currentUser?.totalWithdrawn || 0)
-    ).toFixed(2)
-  );
-  const hasVolumeVBadge = Boolean(currentUser?.hasVolumeVBadge) || currentTxVolume > VOLUME_VBADGE_THRESHOLD;
-  const vBadgeProgressPct = Math.min(100, (currentTxVolume / VOLUME_VBADGE_THRESHOLD) * 100);
-  const vBadgeRemaining = Math.max(0, Number((VOLUME_VBADGE_THRESHOLD - currentTxVolume).toFixed(2)));
+  // Auto V-Badge unlocks automatically upon $200+ deposited (target hidden from user profile)
+  const hasVolumeVBadge =
+    Boolean(currentUser?.hasVolumeVBadge) || (currentUser?.totalDeposited || 0) >= 200;
 
   // Filtered Ledger History
   const now = new Date();
@@ -336,35 +294,43 @@ export const MobileProfile: React.FC = () => {
               </div>
 
               <div className="flex-1 min-w-0">
-                {/* Name + Colorful Badge Icon + Country Flag + Small Pen Icon + Status */}
-                <div className="flex items-center space-x-1.5 flex-wrap">
-                  <h2 className="text-base font-extrabold text-white truncate max-w-[140px]">
-                    {currentUser.name}
-                  </h2>
-                  {currentUser.isVerified && <VerifiedBadge variant="colorful" size="md" />}
+                {/* Name + 1st Verified Badge + 2nd V-Badge + Edit Pen + Status | LAST (right side): Country Flag */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center space-x-1.5 flex-wrap min-w-0">
+                    <h2 className="text-base font-extrabold text-white truncate max-w-[135px]">
+                      {currentUser.name}
+                    </h2>
+                    {currentUser.isVerified && <VerifiedBadge variant="colorful" size="md" />}
+                    {hasVolumeVBadge && <VolumeVBadge size="md" />}
+                    <button
+                      onClick={handleOpenEdit}
+                      className="p-1 rounded-md text-amber-400 hover:text-amber-300 hover:bg-slate-800/80 transition-colors shrink-0"
+                      title="Edit Profile"
+                      aria-label="Edit Profile"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                    </button>
+                    <span
+                      className={`text-[10px] font-bold uppercase ${
+                        currentUser.status === 'active'
+                          ? 'text-emerald-400'
+                          : currentUser.status === 'suspended'
+                          ? 'text-amber-400'
+                          : 'text-rose-400'
+                      }`}
+                    >
+                      · {currentUser.status}
+                    </span>
+                  </div>
+
                   {currentUser.isVerified && currentUser.country && (
-                    <CountryFlag code={currentUser.country} className="w-5 h-3.5" />
+                    <span
+                      className="shrink-0"
+                      title={getCountryByCode(currentUser.country)?.name || currentUser.country}
+                    >
+                      <CountryFlag code={currentUser.country} className="w-5 h-3.5" />
+                    </span>
                   )}
-                  {hasVolumeVBadge && <VolumeVBadge size="md" />}
-                  <button
-                    onClick={handleOpenEdit}
-                    className="p-1 rounded-md text-amber-400 hover:text-amber-300 hover:bg-slate-800/80 transition-colors shrink-0"
-                    title="Edit Profile"
-                    aria-label="Edit Profile"
-                  >
-                    <Edit3 className="w-3 h-3" />
-                  </button>
-                  <span
-                    className={`text-[10px] font-bold uppercase ${
-                      currentUser.status === 'active'
-                        ? 'text-emerald-400'
-                        : currentUser.status === 'suspended'
-                        ? 'text-amber-400'
-                        : 'text-rose-400'
-                    }`}
-                  >
-                    · {currentUser.status}
-                  </span>
                 </div>
 
                 <p className="text-xs text-slate-400 truncate mt-0.5">
@@ -412,37 +378,6 @@ export const MobileProfile: React.FC = () => {
                 />
               </div>
             )}
-
-            {/* $2,000+ Transaction Milestone Colorful V-Badge Card */}
-            <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3 flex items-center space-x-3">
-              <div className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
-                <VolumeVBadge size="lg" showTooltip={false} className={hasVolumeVBadge ? '' : 'opacity-45 grayscale-[35%]'} />
-              </div>
-              <div className="flex-1 min-w-0 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-extrabold text-white truncate">
-                    {t.profile.vBadgeTitle}
-                  </span>
-                  <span className={`text-[10px] font-bold shrink-0 ${hasVolumeVBadge ? 'text-emerald-400' : 'text-amber-400'}`}>
-                    {hasVolumeVBadge ? t.profile.unlocked : t.profile.autoLocked}
-                  </span>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 transition-all duration-300"
-                    style={{ width: `${vBadgeProgressPct}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
-                  <span>{t.profile.totalVolume}: ${currentTxVolume.toFixed(2)}</span>
-                  <span>
-                    {hasVolumeVBadge
-                      ? t.profile.autoAttached
-                      : tr(`$${vBadgeRemaining.toFixed(2)} remaining`, `আরও $${vBadgeRemaining.toFixed(2)} বাকি`)}
-                  </span>
-                </div>
-              </div>
-            </div>
 
             {/* Verified Payment Method & Direct Contact Showcase (Exclusive to Verified Users) */}
             {currentUser.isVerified && (
@@ -595,94 +530,23 @@ export const MobileProfile: React.FC = () => {
             </button>
           </div>
         )}
-
-        {/* FINANCIAL SUMMARY METRICS */}
-        {currentUser && (
-          <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-800">
-            <div className="bg-slate-950/80 rounded-xl p-2 text-center border border-slate-800">
-              <span className="text-[10px] text-slate-400 block font-medium">{t.profile.available}</span>
-              <span className="text-xs font-black text-amber-400">
-                ${currentUser.balance.toFixed(2)}
-              </span>
-            </div>
-
-            <div className="bg-slate-950/80 rounded-xl p-2 text-center border border-slate-800">
-              <span className="text-[10px] text-slate-400 block font-medium">{t.profile.earned}</span>
-              <span className="text-xs font-black text-emerald-400">
-                ${currentUser.totalEarned.toFixed(2)}
-              </span>
-            </div>
-
-            <div className="bg-slate-950/80 rounded-xl p-2 text-center border border-slate-800">
-              <span className="text-[10px] text-slate-400 block font-medium">{t.profile.referrals}</span>
-              <span className="text-xs font-black text-purple-400">
-                {currentUser.referralCount || 0}
-              </span>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* ======================================================== */}
-      {/* 2. COMPACT FINANCIAL SUMMARY & TRANSACTION HISTORY BUTTON */}
+      {/* 2. ACCOUNT BALANCE BANNER & TRANSACTION HISTORY BUTTON   */}
       {/* ======================================================== */}
       {currentUser && (
-        <div className="rounded-2xl bg-gradient-to-br from-slate-900 to-slate-950 border border-slate-800 p-3.5 shadow-xl space-y-3">
-          {/* Minimal 2-column In/Out pill */}
-          <div className="grid grid-cols-2 gap-2.5">
-            {/* Total In */}
-            <div
-              onClick={() => {
-                setLedgerFilter('income');
-                setShowHistoryModal(true);
-              }}
-              className="p-2.5 rounded-xl bg-emerald-950/25 border border-emerald-500/25 flex items-center justify-between cursor-pointer hover:bg-emerald-950/40 hover:border-emerald-500/40 transition-all group"
-            >
-              <div className="flex items-center space-x-2">
-                <div className="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
-                  <ArrowDownLeft className="w-3.5 h-3.5 stroke-[2.5]" />
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block font-medium">{t.profile.totalIn}</span>
-                  <span className="text-xs font-black text-emerald-400">
-                    +${totalMoneyIn.toFixed(2)}
-                  </span>
-                </div>
-              </div>
-              <ChevronRight className="w-3.5 h-3.5 text-emerald-400/50 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all" />
-            </div>
-
-            {/* Total Out */}
-            <div
-              onClick={() => {
-                setLedgerFilter('expense');
-                setShowHistoryModal(true);
-              }}
-              className="p-2.5 rounded-xl bg-rose-950/25 border border-rose-500/25 flex items-center justify-between cursor-pointer hover:bg-rose-950/40 hover:border-rose-500/40 transition-all group"
-            >
-              <div className="flex items-center space-x-2">
-                <div className="w-7 h-7 rounded-lg bg-rose-500/15 text-rose-400 flex items-center justify-center shrink-0">
-                  <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" />
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block font-medium">{t.profile.totalOut}</span>
-                  <span className="text-xs font-black text-rose-400">
-                    -${totalMoneyOut.toFixed(2)}
-                  </span>
-                </div>
-              </div>
-              <ChevronRight className="w-3.5 h-3.5 text-rose-400/50 group-hover:text-rose-400 group-hover:translate-x-0.5 transition-all" />
-            </div>
-          </div>
+        <div className="space-y-3">
+          <AccountBalanceBanner />
 
           {/* Clean 'Transaction History' Action Button */}
           <button
             onClick={() => setShowHistoryModal(true)}
-            className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-slate-800 to-slate-850 hover:from-amber-500/20 hover:to-amber-500/10 border border-slate-700/80 hover:border-amber-500/50 text-white flex items-center justify-between transition-all group shadow-sm"
+            className="w-full min-h-[54px] py-2.5 px-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/40 text-white flex items-center justify-between transition-all group shadow-md"
           >
             <div className="flex items-center space-x-2.5">
-              <div className="w-7 h-7 rounded-lg bg-amber-500/15 text-amber-400 flex items-center justify-center group-hover:scale-110 transition-transform">
-                <History className="w-3.5 h-3.5" />
+              <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <History className="w-4 h-4" />
               </div>
               <div className="text-left">
                 <div className="text-xs font-bold text-slate-100 group-hover:text-amber-300 transition-colors">
@@ -743,27 +607,6 @@ export const MobileProfile: React.FC = () => {
             <div>
               <div className="text-xs font-bold text-white">{t.profile.myPurchasedOrders}</div>
               <div className="text-[10px] text-slate-400">{t.profile.myPurchasedOrdersDesc}</div>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-slate-500" />
-        </button>
-
-        <button
-          onClick={() => setActiveMobileTab('referrals')}
-          className="w-full p-3.5 flex items-center justify-between text-left hover:bg-slate-800/50 transition-colors"
-        >
-          <div className="flex items-center space-x-3">
-            <div className="w-8 h-8 rounded-lg bg-purple-500/15 text-purple-400 flex items-center justify-center">
-              <Users className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-xs font-bold text-white">{t.profile.referralNetworkLinks}</div>
-              <div className="text-[10px] text-slate-400">
-                {tr(
-                  `Earn ${settings?.referralCommissionPercent || 10}% commission per friend`,
-                  `প্রতি বন্ধুর জন্য ${settings?.referralCommissionPercent || 10}% কমিশন আয় করুন`
-                )}
-              </div>
             </div>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-500" />
@@ -835,16 +678,8 @@ export const MobileProfile: React.FC = () => {
         </a>
       </div>
 
-      {/* 4. SETTINGS, LANGUAGE SWITCHER & ADMIN ACCOUNT SWITCHER */}
+      {/* 4. SETTINGS & ADMIN ACCOUNT SWITCHER */}
       <div className="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-3 shadow-md">
-        {/* Language Switcher Row */}
-        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
-          <div className="flex items-center space-x-2 text-xs font-bold text-slate-200 min-w-0">
-            <Globe className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="truncate">{t.profile.appLanguage}</span>
-          </div>
-          <LanguageToggle />
-        </div>
 
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2 text-xs font-bold text-slate-300">
@@ -1229,23 +1064,27 @@ export const MobileProfile: React.FC = () => {
               </div>
             </div>
 
-            {/* Quick Summary Pill Bar inside Modal */}
-            <div className="px-4 py-3 bg-slate-950/40 border-b border-slate-800/80 grid grid-cols-3 gap-2 shrink-0">
-              <div className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-center">
-                <span className="text-[9px] text-slate-400 block font-medium">Total In</span>
-                <span className="text-xs font-black text-emerald-400">+${totalMoneyIn.toFixed(2)}</span>
+            {/* Current Balance Summary Bar inside Modal */}
+            {currentUser && (
+              <div className="px-4 py-3 bg-slate-950/40 border-b border-slate-800/80 flex items-center justify-between shrink-0">
+                <div>
+                  <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">
+                    {t.wallet.availableBalance}
+                  </span>
+                  <span className="text-lg font-black text-amber-400 tabular-nums">
+                    ${currentUser.balance.toFixed(2)} USDT
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] text-slate-500 block font-medium tabular-nums">
+                    $1 = ৳{bdtRate}
+                  </span>
+                  <span className="text-xs font-extrabold text-emerald-400 tabular-nums">
+                    ≈ ৳{(currentUser.balance * bdtRate).toLocaleString(undefined, { maximumFractionDigits: 2 })} BDT
+                  </span>
+                </div>
               </div>
-              <div className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-center">
-                <span className="text-[9px] text-slate-400 block font-medium">Total Out</span>
-                <span className="text-xs font-black text-rose-400">-${totalMoneyOut.toFixed(2)}</span>
-              </div>
-              <div className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-center">
-                <span className="text-[9px] text-slate-400 block font-medium">Net Cash Flow</span>
-                <span className={`text-xs font-black ${netFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {netFlow >= 0 ? `+$${netFlow.toFixed(2)}` : `-$${Math.abs(netFlow).toFixed(2)}`}
-                </span>
-              </div>
-            </div>
+            )}
 
             {/* Filter Tabs Header */}
             <div className="p-3 bg-slate-900 border-b border-slate-800 space-y-2 shrink-0">
@@ -1368,7 +1207,9 @@ export const MobileProfile: React.FC = () => {
                     tx.amount > 0 ||
                     tx.type === 'deposit' ||
                     tx.type === 'referral_commission' ||
-                    tx.type === 'reward_claim';
+                    tx.type === 'reward_claim' ||
+                    tx.type === 'seller_payout' ||
+                    tx.type === 'refund';
 
                   const dateObj = new Date(tx.createdAt);
                   const formattedDate = dateObj.toLocaleDateString(undefined, {
@@ -1427,14 +1268,21 @@ export const MobileProfile: React.FC = () => {
 
                       <div className="text-right shrink-0 pl-3">
                         <span
-                          className={`text-sm font-black block tracking-tight ${
+                          className={`text-sm font-black block tracking-tight tabular-nums ${
                             isCredit ? 'text-emerald-400' : 'text-rose-400'
                           }`}
                         >
                           {isCredit ? '+' : '-'}${Math.abs(tx.amount).toFixed(2)}
                         </span>
-                        <span className="text-[10px] text-slate-500 font-mono">
-                          Bal: ${tx.balanceAfter?.toFixed(2) || '0.00'}
+                        <span
+                          className={`text-[10px] font-bold block tabular-nums ${
+                            isCredit ? 'text-emerald-300/80' : 'text-rose-300/80'
+                          }`}
+                        >
+                          {isCredit ? '+' : '-'}৳{(Math.abs(tx.amount) * bdtRate).toLocaleString(undefined, { maximumFractionDigits: 2 })} BDT
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-mono tabular-nums">
+                          Bal: ${tx.balanceAfter?.toFixed(2) || '0.00'} (৳{((tx.balanceAfter || 0) * bdtRate).toLocaleString(undefined, { maximumFractionDigits: 0 })})
                         </span>
                       </div>
                     </div>

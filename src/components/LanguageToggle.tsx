@@ -14,16 +14,16 @@ export const LanguageToggle: React.FC<LanguageToggleProps> = ({ compact = false 
       <div
         role="group"
         aria-label={t.language.label}
-        className="inline-flex items-center p-0.5 rounded-xl bg-slate-950/90 border border-slate-700/80 shadow-inner shrink-0"
+        className="inline-flex items-center p-[2px] rounded-full bg-slate-950/95 border border-slate-700/80 shadow-inner shrink-0"
       >
         <button
           type="button"
           onClick={() => setLanguage('en')}
           aria-pressed={language === 'en'}
-          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all whitespace-nowrap shrink-0 ${
+          className={`h-[20px] px-1.5 rounded-full text-[9px] font-extrabold leading-none flex items-center justify-center transition-all whitespace-nowrap shrink-0 ${
             language === 'en'
               ? 'bg-amber-500 text-slate-950 shadow-sm'
-              : 'text-slate-300 hover:text-white'
+              : 'text-slate-400 hover:text-white'
           }`}
         >
           EN
@@ -32,13 +32,13 @@ export const LanguageToggle: React.FC<LanguageToggleProps> = ({ compact = false 
           type="button"
           onClick={() => setLanguage('bn')}
           aria-pressed={language === 'bn'}
-          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all whitespace-nowrap shrink-0 ${
+          className={`h-[20px] px-1.5 rounded-full text-[9px] font-extrabold leading-none flex items-center justify-center transition-all whitespace-nowrap shrink-0 ${
             language === 'bn'
               ? 'bg-emerald-500 text-slate-950 shadow-sm'
-              : 'text-slate-300 hover:text-white'
+              : 'text-slate-400 hover:text-white'
           }`}
         >
-          বাংলা
+          বাং
         </button>
       </div>
     );

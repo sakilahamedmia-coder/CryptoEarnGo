@@ -1,15 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { apiFetch } from '../../utils/apiTransport';
-import { normalizeReferralCodeInput } from '../../utils/publicUrl';
 import {
   X,
   Mail,
   Lock,
   User,
   ArrowRight,
-  Gift,
-  CheckCircle2,
   ArrowLeft,
   AlertCircle,
   Globe,
@@ -75,7 +71,6 @@ export const MobileAuthModal: React.FC<MobileAuthModalProps> = ({ mandatory = fa
     loginUser,
     registerUser,
     googleSignIn,
-    pendingReferralCode,
     realtimeConnected,
     t,
     tr
@@ -89,12 +84,6 @@ export const MobileAuthModal: React.FC<MobileAuthModalProps> = ({ mandatory = fa
   const [googleEmail, setGoogleEmail] = useState('');
   const [googleName, setGoogleName] = useState('');
   const [savedAccounts, setSavedAccounts] = useState<SavedGoogleAccount[]>(DEFAULT_GOOGLE_ACCOUNTS);
-  const [referralCode, setReferralCode] = useState('');
-  const [referrerInfo, setReferrerInfo] = useState<{
-    valid: boolean;
-    referrerName: string | null;
-    bonusPercent: number;
-  } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -105,39 +94,8 @@ export const MobileAuthModal: React.FC<MobileAuthModalProps> = ({ mandatory = fa
     if (isVisible) {
       setSavedAccounts(loadSavedGoogleAccounts());
       setFormError(null);
-      if (pendingReferralCode) {
-        setMode('register');
-        setReferralCode(pendingReferralCode);
-      }
     }
-  }, [isVisible, pendingReferralCode]);
-
-  useEffect(() => {
-    const clean = normalizeReferralCodeInput(referralCode);
-    if (clean.length < 3) {
-      setReferrerInfo(null);
-      return;
-    }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      apiFetch(`/api/referrals/validate/${encodeURIComponent(clean)}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (!cancelled && data) {
-            setReferrerInfo({
-              valid: Boolean(data.valid),
-              referrerName: data.referrerName,
-              bonusPercent: data.firstTaskBonusPercent ?? 20
-            });
-          }
-        })
-        .catch(() => {});
-    }, 200);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [referralCode]);
+  }, [isVisible]);
 
   if (!isVisible) return null;
 
@@ -174,12 +132,10 @@ export const MobileAuthModal: React.FC<MobileAuthModalProps> = ({ mandatory = fa
           setFormError(tr('Please enter your full name.', 'অনুগ্রহ করে আপনার পূর্ণ নাম লিখুন।'));
           return;
         }
-        const cleanRef = normalizeReferralCodeInput(referralCode) || undefined;
         const res = await registerUser({
           name: cleanName,
           email: cleanEmail,
-          password,
-          referralCode: cleanRef
+          password
         });
         if (res.success) {
           setIsAuthModalOpen(false);
@@ -209,15 +165,13 @@ export const MobileAuthModal: React.FC<MobileAuthModalProps> = ({ mandatory = fa
     setFormError(null);
     setIsLoading(true);
     try {
-      const cleanRef = normalizeReferralCodeInput(referralCode) || undefined;
       const cleanEmail = account.email.trim().toLowerCase();
       const cleanName = account.name.trim() || cleanEmail.split('@')[0];
       const safeAvatar = account.avatar || createInitialAvatarDataUrl(cleanName);
       const res = await googleSignIn({
         email: cleanEmail,
         name: cleanName,
-        avatar: safeAvatar,
-        referralCode: cleanRef
+        avatar: safeAvatar
       });
       if (res.success) {
         saveGoogleAccount({
@@ -582,54 +536,6 @@ export const MobileAuthModal: React.FC<MobileAuthModalProps> = ({ mandatory = fa
                 </button>
               </div>
             </div>
-
-            {mode === 'register' && (
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">
-                  {t.auth.referralOptional}
-                </label>
-                <input
-                  type="text"
-                  autoCapitalize="characters"
-                  autoCorrect="off"
-                  value={referralCode}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val.includes('?') || val.includes('/') || val.startsWith('http')) {
-                      setReferralCode(normalizeReferralCodeInput(val));
-                    } else {
-                      setReferralCode(val.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24));
-                    }
-                  }}
-                  placeholder={t.auth.referralPlaceholder}
-                  className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-amber-400 uppercase placeholder-slate-600 focus:outline-none focus:border-amber-500"
-                />
-                {referrerInfo?.valid && (
-                  <div className="mt-1.5 flex items-center space-x-1.5 text-[10px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-2.5 py-1.5 font-semibold">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {tr('Invited by', 'ইনভাইট করেছেন')}{' '}
-                      <strong>{referrerInfo.referrerName}</strong> ·{' '}
-                      {tr(
-                        `Complete your 1st task to trigger their ${referrerInfo.bonusPercent}% referral bonus!`,
-                        `প্রথম টাস্ক সম্পন্ন করলে ${referrerInfo.bonusPercent}% রেফারেল বোনাস যুক্ত হবে!`
-                      )}
-                    </span>
-                  </div>
-                )}
-                {referralCode.trim().length >= 5 && referrerInfo && !referrerInfo.valid && (
-                  <div className="mt-1 flex items-center space-x-1 text-[10px] text-slate-400">
-                    <Gift className="w-3 h-3 text-amber-400 shrink-0" />
-                    <span>
-                      {tr(
-                        'Optional code not matched — you can still create your account normally.',
-                        'কোডটি পাওয়া যায়নি — তবুও আপনি সাধারণভাবে অ্যাকাউন্ট খুলতে পারবেন।'
-                      )}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
 
             <button
               type="submit"

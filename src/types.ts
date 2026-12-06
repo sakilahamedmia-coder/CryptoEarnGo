@@ -71,6 +71,9 @@ export interface Product {
   stock: number;
   isAvailable: boolean;
   features?: string[];
+  sellerId?: string;
+  sellerName?: string;
+  sellerVerified?: boolean;
   createdAt: string;
 }
 
@@ -92,6 +95,7 @@ export interface Order {
   userEmail: string;
   productId: string;
   productTitle: string;
+  productImage?: string;
   productPrice: number; // Subtotal (unitPrice * quantity)
   unitPrice?: number;
   quantity?: number;
@@ -108,6 +112,10 @@ export interface Order {
   paidAmount?: number;
   dueOnDelivery?: number;
   shippingInfo?: OrderShippingInfo;
+  sellerId?: string;
+  sellerName?: string;
+  escrowStatus?: 'none' | 'held' | 'released' | 'refunded';
+  settledAt?: string;
   createdAt: string;
 }
 
@@ -146,6 +154,8 @@ export interface DepositRequest {
   userName: string;
   userEmail: string;
   amount: number; // USDT
+  amountBdt?: number; // Equivalent in Bangladeshi Taka using Admin rate
+  bdtRate?: number; // USDT -> BDT exchange rate applied
   txHash: string;
   network: string;
   walletAddress: string;
@@ -201,7 +211,9 @@ export type TransactionType =
   | 'purchase'
   | 'referral_commission'
   | 'reward_claim'
-  | 'daily_checkin';
+  | 'daily_checkin'
+  | 'seller_payout'
+  | 'refund';
 
 export interface Transaction {
   id: string;
@@ -349,6 +361,8 @@ export interface AdminStats {
   pendingWithdrawalsCount: number;
   pendingWithdrawalsAmount: number;
   totalOrdersCount: number;
+  pendingOrdersCount?: number;
+  pendingOrdersAmount?: number;
   totalProductsCount: number;
 }
 
@@ -360,8 +374,12 @@ export interface PublicActivityItem {
   isVerified?: boolean;
   hasVolumeVBadge?: boolean;
   amount: number;
+  amountBdt?: number;
+  bdtRate?: number;
+  currency?: 'BDT' | 'USDT';
+  methodId?: string;
   network: string;
-  status: 'Success';
+  status: 'Success' | 'Pending';
   timestamp: string;
 }
 

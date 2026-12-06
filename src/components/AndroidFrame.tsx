@@ -1,10 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Capacitor } from '@capacitor/core';
 import { useApp } from '../context/AppContext';
 import { MobileHeader } from './mobile/MobileHeader';
 import { MobileHome } from './mobile/MobileHome';
 import { MobileProducts } from './mobile/MobileProducts';
-import { MobileReferral } from './mobile/MobileReferral';
 import { MobileWallet } from './mobile/MobileWallet';
 import { MobileProfile } from './mobile/MobileProfile';
 import { MobileAuthModal } from './mobile/MobileAuthModal';
@@ -19,12 +18,8 @@ import {
   ShoppingBag,
   Wallet,
   User,
-  Wifi,
-  Signal,
-  Battery,
   Maximize2,
-  Minimize2,
-  Smartphone
+  Minimize2
 } from 'lucide-react';
 
 export const AndroidFrame: React.FC = () => {
@@ -53,18 +48,6 @@ export const AndroidFrame: React.FC = () => {
     (n) => !n.isRead && (n.transactionType === 'deposit' || n.transactionType === 'withdrawal')
   );
 
-  const [currentTime, setCurrentTime] = useState<string>('');
-
-  useEffect(() => {
-    const updateTime = () => {
-      const d = new Date();
-      setCurrentTime(d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }));
-    };
-    updateTime();
-    const interval = setInterval(updateTime, 10000);
-    return () => clearInterval(interval);
-  }, []);
-
   const isNativeApp = Capacitor.isNativePlatform();
   const isAuthenticated = Boolean(currentUser);
   const isBannedOrSuspended = currentUser && (currentUser.status === 'banned' || currentUser.status === 'suspended');
@@ -81,8 +64,6 @@ export const AndroidFrame: React.FC = () => {
         return <MobileHome />;
       case 'products':
         return <MobileProducts />;
-      case 'referrals':
-        return <MobileReferral />;
       case 'wallet':
         return <MobileWallet />;
       case 'profile':
@@ -118,7 +99,7 @@ export const AndroidFrame: React.FC = () => {
           </button>
           <span className="text-slate-600">•</span>
           <span className="font-mono text-[11px] text-amber-400">
-            Android App v{settings?.appVersion || '2.4.1'}
+            Android App {settings?.appVersion || 'v2.5.0'}
           </span>
         </div>
       )}
@@ -139,28 +120,6 @@ export const AndroidFrame: React.FC = () => {
             showMobileHeader ? 'bg-slate-900/90' : 'bg-slate-950'
           } ${isNativeApp ? '' : 'sm:hidden'}`}
         />
-
-        {/* SIMULATED ANDROID NOTCH & STATUS BAR (Desktop Preview Only) */}
-        {!isNativeApp && (
-          <div className="hidden sm:flex h-10 bg-slate-950 text-white px-6 items-center justify-between text-xs font-semibold z-40 select-none shrink-0 border-b border-slate-900/40">
-            {/* Clock */}
-            <span className="font-medium tracking-tight text-[11px] text-slate-300 tabular-nums">
-              {currentTime || '09:41'}
-            </span>
-
-            {/* Front Camera Punch-hole */}
-            <div className="w-3.5 h-3.5 rounded-full bg-slate-900 border border-slate-800 shadow-inner flex items-center justify-center">
-              <div className="w-1.5 h-1.5 rounded-full bg-slate-950" />
-            </div>
-
-            {/* System Icons (5G, Wi-Fi, Battery) */}
-            <div className="flex items-center space-x-1.5 text-slate-300">
-              <span className="text-[10px] font-bold text-emerald-400">5G</span>
-              <Wifi className="w-3.5 h-3.5" />
-              <Battery className="w-3.5 h-3.5 text-emerald-400" />
-            </div>
-          </div>
-        )}
 
         {/* OFFLINE MODE INDICATOR */}
         <OfflineIndicator />

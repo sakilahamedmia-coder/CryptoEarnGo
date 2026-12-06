@@ -76,10 +76,27 @@ function sanitizeTelegramLink(raw: unknown): string {
   return `https://t.me/${cleaned}`;
 }
 
+const DEFAULT_PRODUCT_IMAGE = '/src/assets/images/ecommerce_smartwatch_pro_1796305014620.jpg';
+
+function sanitizeProductImageUrl(raw: unknown): string {
+  const input = String(raw ?? '').trim();
+  if (!input) return DEFAULT_PRODUCT_IMAGE;
+  if (input.startsWith('/src/assets/') || input.startsWith('/assets/')) {
+    return input.slice(0, 500);
+  }
+  if (/^https?:\/\//i.test(input)) {
+    return input.slice(0, 1000);
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(input) && input.length <= 2_500_000) {
+    return input;
+  }
+  return DEFAULT_PRODUCT_IMAGE;
+}
+
 const DB_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.resolve(DB_DIR, 'database.json');
 const DEFAULT_ADMIN_PASSWORD = '55664411Aa';
-export const VOLUME_VBADGE_THRESHOLD = 2000;
+export const VOLUME_VBADGE_THRESHOLD = 200;
 
 const DB_TMP_FILE = path.resolve(DB_DIR, 'database.json.tmp');
 
@@ -371,9 +388,9 @@ const DEFAULT_SETTINGS: SystemSettings = {
   claimRewardAmount: 0.5,
   whatsappLink: 'https://wa.me/15557892345',
   telegramLink: 'https://t.me/CryptoEarnGo_Official',
-  appVersion: 'v2.4.1',
-  apkDownloadUrl: resolveAbsoluteApkUrl('/downloads/CryptoEarnGo-v2.4.1.apk', 'v2.4.1'),
-  apkReleaseNotes: 'Release v2.4.1: Instant BDT Mobile Banking withdrawals (bKash, Nagad, Rocket, Upay) & real-time sync.',
+  appVersion: 'v2.5.0',
+  apkDownloadUrl: resolveAbsoluteApkUrl('/downloads/CryptoEarnGo-v2.5.0.apk', 'v2.5.0'),
+  apkReleaseNotes: 'Release v2.5.0: Real-time admin order panel with 1-tap customer field copy, top toast alerts, payment method icons, and instant sync.',
   forceUpdate: false,
   announcement: '🚀 Welcome to CryptoEarnGo! Multi-network USDT deposits & Bangladeshi BDT payouts (bKash, Nagad, Rocket, Upay) operate 24/7.',
   maintenanceMode: false,
@@ -473,23 +490,15 @@ const INITIAL_BANNERS: Banner[] = [
   {
     id: 'ban-1',
     title: 'Earn USDT Daily with CryptoEarnGo',
-    subtitle: 'Transparent activities & instant BEP-20 network payouts',
+    subtitle: 'Transparent activities & instant BEP-20 & BD Banking payouts',
     imageUrl: 'https://images.unsplash.com/photo-1621416894569-0f39ed31d247?auto=format&fit=crop&w=1200&q=80',
     badge: 'HOT EARNING',
-    linkUrl: '/referrals'
-  },
-  {
-    id: 'ban-2',
-    title: 'Invite Friends, Earn 10% Commission',
-    subtitle: 'Automated instant referral rewards on every purchase',
-    imageUrl: 'https://images.unsplash.com/photo-1639762681485-074b7f938ba0?auto=format&fit=crop&w=1200&q=80',
-    badge: 'LIFETIME COMMISSION',
-    linkUrl: '/referrals'
+    linkUrl: '/wallet'
   },
   {
     id: 'ban-3',
-    title: 'Low Minimum Withdrawal: Just $2',
-    subtitle: 'Direct USDT settlement to your BEP-20 address within minutes',
+    title: 'Fast Mobile Banking & USDT Settlements',
+    subtitle: 'Instant bKash, Nagad, Rocket, Upay & BEP-20 payouts within minutes',
     imageUrl: 'https://images.unsplash.com/photo-1622979135225-d2ba269bc1df?auto=format&fit=crop&w=1200&q=80',
     badge: 'FAST PAYOUT',
     linkUrl: '/wallet'
@@ -556,16 +565,6 @@ const INITIAL_TASKS: RewardTask[] = [
     iconName: 'GraduationCap',
     category: 'learning',
     actionText: 'Take Quiz'
-  },
-  {
-    id: 'task-share',
-    title: 'Share Referral Link on WhatsApp',
-    description: 'Broadcast your invitation code to friends or social groups.',
-    rewardAmount: 0.35,
-    cooldownMinutes: 720,
-    iconName: 'Share2',
-    category: 'social',
-    actionText: 'Share Link'
   }
 ];
 
@@ -638,6 +637,8 @@ const INITIAL_DEPOSITS: DepositRequest[] = [
     userName: 'Alex Morgan',
     userEmail: 'demo@cryptoearngo.com',
     amount: 50,
+    amountBdt: 6000,
+    bdtRate: 120,
     txHash: '0x3a9b1c7849f283d8e901bca293847fec0912ab84736291bcde09283746a5b1c2',
     network: 'USDT BEP-20',
     walletAddress: '0x71C8A3297a760bF1c0678F45a1fA723c3B08bF49',
@@ -652,6 +653,8 @@ const INITIAL_DEPOSITS: DepositRequest[] = [
     userName: 'Sarah Connor',
     userEmail: 'sarah.k@cryptoearngo.com',
     amount: 20,
+    amountBdt: 2400,
+    bdtRate: 120,
     txHash: '0x88f12a938c4b7210984de28a19234bbcf90827361a72093846152019bca84729',
     network: 'USDT BEP-20',
     walletAddress: '0x71C8A3297a760bF1c0678F45a1fA723c3B08bF49',
@@ -661,11 +664,44 @@ const INITIAL_DEPOSITS: DepositRequest[] = [
     processedAt: new Date(Date.now() - 86400000 * 5 + 300000).toISOString()
   },
   {
+    id: 'dep-bd-101',
+    userId: 'CEG-109432',
+    userName: 'Sarah Connor',
+    userEmail: 'sarah.k@cryptoearngo.com',
+    amount: 25,
+    amountBdt: 3000,
+    bdtRate: 120,
+    txHash: 'BKS9F28K1Q',
+    network: 'bKash',
+    walletAddress: '01711000111',
+    status: 'approved',
+    notes: 'Verified bKash TrxID · $25.00 USDT (৳3,000 BDT)',
+    createdAt: new Date(Date.now() - 3600000 * 6).toISOString(),
+    processedAt: new Date(Date.now() - 3600000 * 5.8).toISOString()
+  },
+  {
+    id: 'dep-bd-102',
+    userId: 'CEG-109432',
+    userName: 'Sarah Connor',
+    userEmail: 'sarah.k@cryptoearngo.com',
+    amount: 15,
+    amountBdt: 1800,
+    bdtRate: 120,
+    txHash: 'NGD7M43P8X',
+    network: 'Nagad',
+    walletAddress: '01811000222',
+    status: 'pending',
+    notes: 'Submitted via Nagad — $15.00 USDT (৳1,800 BDT). Waiting for admin approval.',
+    createdAt: new Date(Date.now() - 1800000).toISOString()
+  },
+  {
     id: 'dep-103',
     userId: 'CEG-882941',
     userName: 'Alex Morgan',
     userEmail: 'demo@cryptoearngo.com',
     amount: 25,
+    amountBdt: 3000,
+    bdtRate: 120,
     txHash: '0xbc940283746a5b1c23a9b1c7849f283d8e901bca293847fec0912ab84736291a',
     network: 'USDT BEP-20',
     walletAddress: '0x71C8A3297a760bF1c0678F45a1fA723c3B08bF49',
@@ -691,6 +727,50 @@ const INITIAL_WITHDRAWALS: WithdrawalRequest[] = [
     notes: 'Processed successfully to user external BEP-20 wallet',
     createdAt: new Date(Date.now() - 86400000 * 4).toISOString(),
     processedAt: new Date(Date.now() - 86400000 * 4 + 1800000).toISOString()
+  },
+  {
+    id: 'wth-bd-201',
+    userId: 'CEG-109432',
+    userName: 'Sarah Connor',
+    userEmail: 'sarah.k@cryptoearngo.com',
+    amount: 10,
+    network: 'Rocket',
+    methodId: 'ROCKET',
+    toAddress: '019110003334',
+    fee: 0.2,
+    finalAmount: 9.8,
+    currency: 'BDT',
+    amountBdt: 1200,
+    feeBdt: 24,
+    finalAmountBdt: 1176,
+    feePercent: 2,
+    bdtRate: 120,
+    status: 'approved',
+    txHash: 'RKT-94K2P1',
+    notes: 'Sent ৳1176.00 BDT via Rocket to 019110003334.',
+    createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
+    processedAt: new Date(Date.now() - 3600000 * 4.5).toISOString()
+  },
+  {
+    id: 'wth-bd-202',
+    userId: 'CEG-109432',
+    userName: 'Sarah Connor',
+    userEmail: 'sarah.k@cryptoearngo.com',
+    amount: 5,
+    network: 'Upay',
+    methodId: 'UPAY',
+    toAddress: '01611000444',
+    fee: 0.1,
+    finalAmount: 4.9,
+    currency: 'BDT',
+    amountBdt: 600,
+    feeBdt: 12,
+    finalAmountBdt: 588,
+    feePercent: 2,
+    bdtRate: 120,
+    status: 'pending',
+    notes: 'Upay payout: ৳588.00 BDT net. Awaiting Admin release.',
+    createdAt: new Date(Date.now() - 2400000).toISOString()
   },
   {
     id: 'wth-202',
@@ -1004,7 +1084,7 @@ class DatabaseManager {
       const floor = (u.totalDeposited || 0) + (u.totalWithdrawn || 0);
       const totalVolume = Number(Math.max(txVolume, floor).toFixed(2));
       u.totalTransactionVolume = totalVolume;
-      if (totalVolume > VOLUME_VBADGE_THRESHOLD) {
+      if ((u.totalDeposited || 0) >= VOLUME_VBADGE_THRESHOLD) {
         u.hasVolumeVBadge = true;
         if (!u.volumeBadgeUnlockedAt) {
           u.volumeBadgeUnlockedAt = new Date().toISOString();
@@ -1117,8 +1197,32 @@ class DatabaseManager {
             ...o,
             quantity: typeof o.quantity === 'number' && o.quantity >= 1 ? Math.floor(o.quantity) : 1
           })),
-          deposits: parsed.deposits || INITIAL_DEPOSITS,
-          withdrawals: parsed.withdrawals || INITIAL_WITHDRAWALS,
+          deposits: (() => {
+            const list: DepositRequest[] = Array.isArray(parsed.deposits) ? [...parsed.deposits] : [...INITIAL_DEPOSITS];
+            const hasBdDep = list.some((d) => /bkash|nagad|rocket|upay/i.test(String(d.network || '')));
+            if (!hasBdDep) {
+              for (const seedDep of INITIAL_DEPOSITS.filter((d) => d.id.startsWith('dep-bd-'))) {
+                if (!list.some((d) => d.id === seedDep.id)) {
+                  list.unshift({ ...seedDep });
+                }
+              }
+            }
+            return list;
+          })(),
+          withdrawals: (() => {
+            const list: WithdrawalRequest[] = Array.isArray(parsed.withdrawals) ? [...parsed.withdrawals] : [...INITIAL_WITHDRAWALS];
+            const hasBdWth = list.some((w) =>
+              /bkash|nagad|rocket|upay/i.test(String(w.network || w.methodId || ''))
+            );
+            if (!hasBdWth) {
+              for (const seedWth of INITIAL_WITHDRAWALS.filter((w) => w.id.startsWith('wth-bd-'))) {
+                if (!list.some((w) => w.id === seedWth.id)) {
+                  list.unshift({ ...seedWth });
+                }
+              }
+            }
+            return list;
+          })(),
           transactions: parsed.transactions || INITIAL_TRANSACTIONS,
           referrals: parsed.referrals || INITIAL_REFERRALS,
           referralEvents: Array.isArray(parsed.referralEvents) ? parsed.referralEvents : [],
@@ -1127,9 +1231,16 @@ class DatabaseManager {
               ? parsed.referralTrackingTotals
               : {},
           claims: parsed.claims || INITIAL_CLAIMS,
-          banners: parsed.banners || INITIAL_BANNERS,
+          banners: (Array.isArray(parsed.banners) ? parsed.banners : INITIAL_BANNERS).filter(
+            (b: any) =>
+              b?.id !== 'ban-2' &&
+              !String(b?.linkUrl || '').includes('referrals') &&
+              !String(b?.title || '').toLowerCase().includes('invite friends')
+          ),
           videoBanners: parsed.videoBanners || INITIAL_VIDEO_BANNERS,
-          tasks: parsed.tasks || INITIAL_TASKS,
+          tasks: (Array.isArray(parsed.tasks) ? parsed.tasks : INITIAL_TASKS).filter(
+            (t: any) => t?.id !== 'task-share' && !String(t?.title || '').toLowerCase().includes('referral')
+          ),
           settings: (() => {
             const mergedSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) };
             if (parsed.settings?.dailyClaimEnabled === undefined) {
@@ -1940,7 +2051,8 @@ class DatabaseManager {
   public syncUserVolumeVBadge(user: User, emitEvents = true): boolean {
     const totalVolume = this.computeUserTransactionVolume(user);
     user.totalTransactionVolume = totalVolume;
-    const qualified = totalVolume > VOLUME_VBADGE_THRESHOLD;
+    const totalDep = Number(user.totalDeposited || 0);
+    const qualified = totalDep >= VOLUME_VBADGE_THRESHOLD;
 
     if (qualified) {
       const wasUnlocked = Boolean(user.hasVolumeVBadge);
@@ -1951,7 +2063,7 @@ class DatabaseManager {
       if (!wasUnlocked && emitEvents) {
         this.logAudit(
           'VOLUME_VBADGE_UNLOCKED',
-          `User ${user.name} (${user.id}) automatically unlocked the Colorful $2,000+ V-Badge ($${totalVolume.toFixed(2)} USDT volume)`
+          `User ${user.name} (${user.id}) automatically unlocked the Colorful V-Badge ($${totalDep.toFixed(2)} USDT deposited)`
         );
         this.broadcast('volume_vbadge_unlocked', {
           userId: user.id,
@@ -2000,8 +2112,8 @@ class DatabaseManager {
       avatar:
         userData.avatar ||
         `https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80`,
-      balance: 1.0, // Welcome signup bonus of $1.00 USDT
-      totalEarned: 1.0,
+      balance: 0,
+      totalEarned: 0,
       totalDeposited: 0,
       totalWithdrawn: 0,
       referralCode,
@@ -2025,18 +2137,6 @@ class DatabaseManager {
       this.userByEmailMap.set(newUser.email.toLowerCase(), newUser);
     }
     this.userByRefCodeMap.set(newUser.referralCode.toUpperCase(), newUser);
-
-    // Initial signup transaction
-    this.data.transactions.unshift({
-      id: this.makeUniqueId('tx-sign'),
-      userId: newUser.id,
-      type: 'reward_claim',
-      amount: 1.0,
-      balanceAfter: 1.0,
-      description: 'Welcome Sign-up Bonus',
-      status: 'completed',
-      createdAt: nowIso
-    });
 
     // If referred, update referrer stats and deduplicated referral index atomically
     let referralRecord: ReferralRecord | undefined;
@@ -2114,8 +2214,8 @@ class DatabaseManager {
       avatar:
         'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
       ...(normalizedCountry ? { country: normalizedCountry } : {}),
-      balance: 1.0,
-      totalEarned: 1.0,
+      balance: 0,
+      totalEarned: 0,
       totalDeposited: 0,
       totalWithdrawn: 0,
       referralCode,
@@ -2141,17 +2241,6 @@ class DatabaseManager {
       this.data.userPasswordHashes = {};
     }
     this.data.userPasswordHashes[newUser.id] = this.hashPassword(rawPassword);
-
-    this.data.transactions.unshift({
-      id: this.makeUniqueId('tx-sign'),
-      userId: newUser.id,
-      type: 'reward_claim',
-      amount: 1.0,
-      balanceAfter: 1.0,
-      description: 'Welcome Sign-up Bonus (Admin Provisioned Account)',
-      status: 'completed',
-      createdAt: nowIso
-    });
 
     this.save();
     this.logAudit(
@@ -2282,8 +2371,12 @@ class DatabaseManager {
     this.data.users.forEach((u) => {
       if (u.referredBy === oldId) u.referredBy = newId;
     });
+    this.data.products.forEach((p) => {
+      if (p.sellerId === oldId) p.sellerId = newId;
+    });
     this.data.orders.forEach((o) => {
       if (o.userId === oldId) o.userId = newId;
+      if (o.sellerId === oldId) o.sellerId = newId;
     });
     this.data.deposits.forEach((d) => {
       if (d.userId === oldId) d.userId = newId;
@@ -2340,6 +2433,11 @@ class DatabaseManager {
       const trimmedName = String(updates.name).trim();
       if (!trimmedName) throw new Error('Name cannot be empty');
       user.name = trimmedName.slice(0, 60);
+      this.data.products.forEach((p) => {
+        if (p.sellerId === user.id) {
+          p.sellerName = user.name;
+        }
+      });
     }
 
     if (updates.avatar !== undefined) {
@@ -2613,7 +2711,7 @@ class DatabaseManager {
       title: String(product.title || 'Untitled Product').trim().slice(0, 140),
       description: String(product.description || '').trim().slice(0, 1200),
       category: String(product.category || 'General').trim().slice(0, 60),
-      image: String(product.image || '').trim(),
+      image: sanitizeProductImageUrl(product.image),
       stock: Math.max(0, Math.floor(Number(product.stock) || 0)),
       isAvailable: product.isAvailable !== undefined ? Boolean(product.isAvailable) : true,
       price,
@@ -2631,6 +2729,98 @@ class DatabaseManager {
     return newProduct;
   }
 
+  private requireVerifiedSeller(userId: string): User {
+    const cleanId = String(userId || '').trim();
+    if (!cleanId) {
+      throw new Error('Authentication required.');
+    }
+    const user = this.getUserById(cleanId);
+    if (!user) {
+      throw new Error('User account not found.');
+    }
+    if (user.status !== 'active') {
+      throw new Error(`Account is ${user.status}. Seller actions are disabled.`);
+    }
+    if (!user.isVerified) {
+      throw new Error('Only V-Badge verified accounts can sell products or manage seller orders.');
+    }
+    return user;
+  }
+
+  public addSellerProduct(
+    sellerId: string,
+    input: Omit<Partial<Product>, 'id' | 'createdAt' | 'sellerId' | 'sellerName' | 'sellerVerified' | 'deliveryCharge' | 'originalPrice'> & {
+      deliveryCharge?: number | null;
+      originalPrice?: number | null;
+    }
+  ): Product {
+    const seller = this.requireVerifiedSeller(sellerId);
+    const title = String(input?.title || '').trim();
+    if (title.length < 2) {
+      throw new Error('Product title must be at least 2 characters.');
+    }
+    const price = Number(input?.price);
+    if (!Number.isFinite(price) || price < 0.1) {
+      throw new Error('Product price must be at least $0.10 USDT.');
+    }
+    return this.addProduct({
+      title,
+      description: String(input?.description || '').trim() || `${title} — Listed by verified seller ${seller.name}.`,
+      category: String(input?.category || 'General').trim() || 'General',
+      image: sanitizeProductImageUrl(input?.image),
+      stock: Math.max(0, Math.floor(Number(input?.stock ?? 10) || 0)),
+      isAvailable: input?.isAvailable !== undefined ? Boolean(input.isAvailable) : true,
+      price,
+      ...(input?.originalPrice !== undefined && input.originalPrice !== null
+        ? { originalPrice: Number(input.originalPrice) }
+        : {}),
+      ...(input?.deliveryCharge !== undefined && input.deliveryCharge !== null
+        ? { deliveryCharge: Number(input.deliveryCharge) }
+        : {}),
+      ...(Array.isArray(input?.customOptions) ? { customOptions: input.customOptions } : {}),
+      ...(Array.isArray(input?.features) ? { features: input.features } : {}),
+      sellerId: seller.id,
+      sellerName: seller.name,
+      sellerVerified: true
+    });
+  }
+
+  public updateSellerProduct(
+    sellerId: string,
+    productId: string,
+    updates: Omit<Partial<Product>, 'id' | 'createdAt' | 'sellerId' | 'sellerName' | 'sellerVerified' | 'deliveryCharge' | 'originalPrice'> & {
+      deliveryCharge?: number | null;
+      originalPrice?: number | null;
+    }
+  ): Product {
+    const seller = this.requireVerifiedSeller(sellerId);
+    const existing = this.getProductById(productId);
+    if (!existing) throw new Error('Product not found');
+    if (existing.sellerId !== seller.id) {
+      throw new Error('Unauthorized: You can only edit your own listed products.');
+    }
+    const cleanPatch: any = { ...updates };
+    delete cleanPatch.id;
+    delete cleanPatch.sellerId;
+    delete cleanPatch.sellerName;
+    delete cleanPatch.sellerVerified;
+    delete cleanPatch.createdAt;
+    if (cleanPatch.image !== undefined) {
+      cleanPatch.image = sanitizeProductImageUrl(cleanPatch.image);
+    }
+    return this.updateProduct(productId, cleanPatch);
+  }
+
+  public deleteSellerProduct(sellerId: string, productId: string): boolean {
+    const seller = this.requireVerifiedSeller(sellerId);
+    const existing = this.getProductById(productId);
+    if (!existing) throw new Error('Product not found');
+    if (existing.sellerId !== seller.id) {
+      throw new Error('Unauthorized: You can only delete your own listed products.');
+    }
+    return this.deleteProduct(productId);
+  }
+
   public updateProduct(
     id: string,
     updates: Partial<Product> & { deliveryCharge?: number | null; originalPrice?: number | null }
@@ -2641,6 +2831,7 @@ class DatabaseManager {
     if (cleanUpdates.title !== undefined) cleanUpdates.title = String(cleanUpdates.title).trim().slice(0, 140);
     if (cleanUpdates.description !== undefined) cleanUpdates.description = String(cleanUpdates.description).trim().slice(0, 1200);
     if (cleanUpdates.category !== undefined) cleanUpdates.category = String(cleanUpdates.category).trim().slice(0, 60);
+    if (cleanUpdates.image !== undefined) cleanUpdates.image = sanitizeProductImageUrl(cleanUpdates.image);
     if (cleanUpdates.price !== undefined) cleanUpdates.price = Math.max(0.1, Number(Number(cleanUpdates.price).toFixed(2)) || product.price);
     const nextPrice = cleanUpdates.price ?? product.price;
     if (updates.originalPrice === null || updates.originalPrice === ('' as any)) {
@@ -2818,6 +3009,15 @@ class DatabaseManager {
     if (!product) throw new Error('Product not found');
     if (!product.isAvailable || product.stock <= 0) throw new Error('Product is out of stock');
 
+    const isSellerOrder = Boolean(product.sellerId);
+    if (isSellerOrder && product.sellerId === user.id) {
+      throw new Error('You cannot order your own listed product.');
+    }
+    const sellerUser = product.sellerId ? this.getUserById(product.sellerId) : undefined;
+    if (isSellerOrder && (!sellerUser || sellerUser.status !== 'active' || !sellerUser.isVerified)) {
+      throw new Error('This verified seller listing is currently unavailable.');
+    }
+
     const requestedQty = Number(options?.quantity ?? 1);
     const quantity = Number.isFinite(requestedQty) ? Math.max(1, Math.min(20, Math.floor(requestedQty))) : 1;
     if (quantity > product.stock) {
@@ -2880,16 +3080,24 @@ class DatabaseManager {
       userEmail: user.email,
       productId: product.id,
       productTitle: product.title,
+      productImage: product.image,
       productPrice: subtotal,
       unitPrice,
       quantity,
       ...(Object.keys(sanitizedSelectedOptions).length > 0 ? { selectedOptions: sanitizedSelectedOptions } : {}),
-      status: 'completed',
+      status: 'processing',
       paymentMode,
       deliveryCharge,
       paidAmount: paidNow,
       dueOnDelivery,
       shippingInfo,
+      ...(isSellerOrder
+        ? {
+            sellerId: product.sellerId,
+            sellerName: product.sellerName || sellerUser?.name || 'Verified Seller',
+            escrowStatus: 'held' as const
+          }
+        : {}),
       createdAt: new Date(nowMs).toISOString()
     };
     this.data.orders.unshift(order);
@@ -2913,72 +3121,297 @@ class DatabaseManager {
       type: 'purchase',
       amount: -paidNow,
       balanceAfter: user.balance,
-      description: `Ordered "${product.title}" ×${quantity}${optSummary} — ${paymentLabel}`,
+      description: `Ordered "${product.title}" ×${quantity}${optSummary} — ${paymentLabel}${
+        isSellerOrder ? ' (Escrow held pending seller confirmation)' : ' (Pending admin confirmation)'
+      }`,
       status: 'completed',
       referenceId: order.id,
       createdAt: new Date().toISOString()
     };
     this.data.transactions.unshift(purchaseTx);
 
-    let commissionReferrer: User | undefined;
-
-    // Check referral commission on actual amount paid upfront
-    if (paidNow > 0 && user.referredBy) {
-      const referrer = this.getUserById(user.referredBy);
-      if (referrer && referrer.status === 'active') {
-        const commissionPct = this.data.settings.referralCommissionPercent || 10;
-        const commission = Number(((paidNow * commissionPct) / 100).toFixed(2));
-        if (commission > 0) {
-          referrer.balance = Number((referrer.balance + commission).toFixed(2));
-          referrer.totalEarned = Number((referrer.totalEarned + commission).toFixed(2));
-          referrer.referralEarnings = Number((referrer.referralEarnings + commission).toFixed(2));
-
-          commissionReferrer = referrer;
-          const commissionTx: Transaction = {
-            id: this.makeUniqueId('tx-ref'),
-            userId: referrer.id,
-            type: 'referral_commission',
-            amount: commission,
-            balanceAfter: referrer.balance,
-            description: `${commissionPct}% Referral Commission on order by ${user.name}`,
-            status: 'completed',
-            referenceId: order.id,
-            createdAt: new Date().toISOString()
-          };
-          this.data.transactions.unshift(commissionTx);
-
-          const nowIso = new Date().toISOString();
-          this.upsertReferralRecord(referrer, user, {
-            commissionEarned: commission,
-            isQualified: true,
-            qualifiedAt: nowIso,
-            qualificationSource: 'purchase',
-            createdAt: nowIso
-          });
-        }
-      }
-    }
-
-    this.syncUserVolumeVBadge(user);
-    if (commissionReferrer) {
-      this.syncUserVolumeVBadge(commissionReferrer);
+    if (!isSellerOrder) {
+      this.syncUserVolumeVBadge(user);
     }
 
     this.save();
     this.logAudit(
-      'PRODUCT_PURCHASED',
-      `User ${user.name} (${user.id}) ordered "${product.title}" ×${quantity}${optSummary} (${paymentMode}, paid $${paidNow.toFixed(2)} USDT, delivery to ${shippingInfo.city}, ${shippingInfo.phone})`
+      isSellerOrder ? 'SELLER_PRODUCT_ORDERED' : 'PRODUCT_PURCHASED',
+      isSellerOrder
+        ? `User ${user.name} (${user.id}) ordered seller product "${product.title}" ×${quantity} from ${product.sellerName} (${product.sellerId}) — $${paidNow.toFixed(2)} USDT held in escrow`
+        : `User ${user.name} (${user.id}) ordered "${product.title}" ×${quantity}${optSummary} (${paymentMode}, paid $${paidNow.toFixed(2)} USDT, delivery to ${shippingInfo.city}, ${shippingInfo.phone})`
     );
     this.broadcast('order_created', { order, user, product });
     return { order, updatedBalance: user.balance };
   }
 
+  private attachOrderProductImage(o: Order): Order {
+    if (o.productImage) return o;
+    const matched = this.data.products.find((p) => p.id === o.productId);
+    return matched?.image ? { ...o, productImage: matched.image } : o;
+  }
+
   public getUserOrders(userId: string): Order[] {
-    return this.data.orders.filter(o => o.userId === userId);
+    return this.data.orders
+      .filter(o => o.userId === userId)
+      .map((o) => this.attachOrderProductImage(o));
+  }
+
+  public getSellerOrders(sellerId: string): Order[] {
+    const seller = this.requireVerifiedSeller(sellerId);
+    return this.data.orders
+      .filter((o) => o.sellerId === seller.id)
+      .map((o) => this.attachOrderProductImage(o))
+      .slice()
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  public resolveSellerOrder(
+    sellerId: string,
+    orderId: string,
+    action: 'complete' | 'cancel'
+  ): { order: Order; seller: User; buyer?: User } {
+    const seller = this.requireVerifiedSeller(sellerId);
+    const order = this.data.orders.find((o) => o.id === orderId);
+    if (!order) {
+      throw new Error('Order not found.');
+    }
+    if (order.sellerId !== seller.id) {
+      throw new Error('Unauthorized: You can only manage orders for your own products.');
+    }
+    if (order.status !== 'processing') {
+      throw new Error(`Order has already been ${order.status}.`);
+    }
+    if (action !== 'complete' && action !== 'cancel') {
+      throw new Error('Invalid seller order action.');
+    }
+
+    const settlementAmount = Number((order.paidAmount ?? order.productPrice ?? 0).toFixed(2));
+    const nowIso = new Date().toISOString();
+    const buyer = this.getUserById(order.userId);
+
+    if (action === 'complete') {
+      order.status = 'completed';
+      order.escrowStatus = 'released';
+      order.settledAt = nowIso;
+
+      if (settlementAmount > 0) {
+        seller.balance = Number((seller.balance + settlementAmount).toFixed(2));
+        seller.totalEarned = Number((seller.totalEarned + settlementAmount).toFixed(2));
+        const payoutTx: Transaction = {
+          id: this.makeUniqueId('tx-sell'),
+          userId: seller.id,
+          type: 'seller_payout',
+          amount: settlementAmount,
+          balanceAfter: seller.balance,
+          description: `Seller Sale Completed: "${order.productTitle}" ×${order.quantity || 1} (+$${settlementAmount.toFixed(2)} USDT)`,
+          status: 'completed',
+          referenceId: order.id,
+          createdAt: nowIso
+        };
+        this.data.transactions.unshift(payoutTx);
+      }
+
+      this.syncUserVolumeVBadge(seller);
+      if (buyer) {
+        this.syncUserVolumeVBadge(buyer);
+      }
+
+      this.save();
+      this.logAudit(
+        'SELLER_ORDER_COMPLETED',
+        `Verified seller ${seller.name} (${seller.id}) completed order #${order.id} ("${order.productTitle}") and received +$${settlementAmount.toFixed(2)} USDT`
+      );
+      this.broadcast('seller_order_updated', {
+        action: 'complete',
+        order,
+        seller,
+        buyerId: order.userId
+      });
+      return { order, seller, buyer };
+    }
+
+    // Cancel & Refund full paid amount to Buyer + restore stock
+    order.status = 'cancelled';
+    order.escrowStatus = 'refunded';
+    order.settledAt = nowIso;
+
+    const product = this.getProductById(order.productId);
+    if (product) {
+      product.stock += Math.max(1, Math.floor(Number(order.quantity || 1)));
+    }
+
+    if (buyer && settlementAmount > 0) {
+      buyer.balance = Number((buyer.balance + settlementAmount).toFixed(2));
+      const refundTx: Transaction = {
+        id: this.makeUniqueId('tx-refnd'),
+        userId: buyer.id,
+        type: 'refund',
+        amount: settlementAmount,
+        balanceAfter: buyer.balance,
+        description: `Order Cancelled & Refunded: "${order.productTitle}" (+$${settlementAmount.toFixed(2)} USDT)`,
+        status: 'completed',
+        referenceId: order.id,
+        createdAt: nowIso
+      };
+      this.data.transactions.unshift(refundTx);
+    }
+
+    this.save();
+    this.logAudit(
+      'SELLER_ORDER_CANCELLED',
+      `Verified seller ${seller.name} (${seller.id}) cancelled order #${order.id} ("${order.productTitle}") — refunded $${settlementAmount.toFixed(2)} USDT to buyer ${order.userId}`
+    );
+    this.broadcast('seller_order_updated', {
+      action: 'cancel',
+      order,
+      seller,
+      buyer,
+      buyerId: order.userId
+    });
+    return { order, seller, buyer };
   }
 
   public getAllOrders(): Order[] {
-    return this.data.orders;
+    // Verified-seller orders route directly to the seller dashboard and are excluded from Admin Panel orders
+    return this.data.orders
+      .filter((o) => !o.sellerId)
+      .map((o) => this.attachOrderProductImage(o))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  public resolveAdminOrder(
+    orderId: string,
+    action: 'complete' | 'cancel',
+    reason?: string
+  ): { order: Order; buyer?: User } {
+    const order = this.data.orders.find((o) => o.id === orderId);
+    if (!order) {
+      throw new Error('Order not found.');
+    }
+    if (order.sellerId) {
+      throw new Error('Verified seller orders are managed by the verified seller.');
+    }
+    if (action !== 'complete' && action !== 'cancel') {
+      throw new Error('Invalid order action.');
+    }
+    if (order.status === 'cancelled') {
+      throw new Error('Order has already been cancelled and refunded.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const buyer = this.getUserById(order.userId);
+    const settlementAmount = Number((order.paidAmount ?? order.productPrice ?? 0).toFixed(2));
+
+    if (action === 'complete') {
+      if (order.status === 'completed') {
+        throw new Error('Order is already marked as successful.');
+      }
+      order.status = 'completed';
+      order.settledAt = nowIso;
+
+      let commissionReferrer: User | undefined;
+      if (buyer && settlementAmount > 0 && buyer.referredBy) {
+        const alreadyCommissioned = this.data.transactions.some(
+          (t) => t.type === 'referral_commission' && t.referenceId === order.id
+        );
+        if (!alreadyCommissioned) {
+          const referrer = this.getUserById(buyer.referredBy);
+          if (referrer && referrer.status === 'active') {
+            const commissionPct = this.data.settings.referralCommissionPercent || 10;
+            const commission = Number(((settlementAmount * commissionPct) / 100).toFixed(2));
+            if (commission > 0) {
+              referrer.balance = Number((referrer.balance + commission).toFixed(2));
+              referrer.totalEarned = Number((referrer.totalEarned + commission).toFixed(2));
+              referrer.referralEarnings = Number((referrer.referralEarnings + commission).toFixed(2));
+              commissionReferrer = referrer;
+              this.data.transactions.unshift({
+                id: this.makeUniqueId('tx-ref'),
+                userId: referrer.id,
+                type: 'referral_commission',
+                amount: commission,
+                balanceAfter: referrer.balance,
+                description: `${commissionPct}% Referral Commission on order by ${buyer.name}`,
+                status: 'completed',
+                referenceId: order.id,
+                createdAt: nowIso
+              });
+              this.upsertReferralRecord(referrer, buyer, {
+                commissionEarned: commission,
+                isQualified: true,
+                qualifiedAt: nowIso,
+                qualificationSource: 'purchase',
+                createdAt: nowIso
+              });
+            }
+          }
+        }
+      }
+
+      if (buyer) {
+        this.syncUserVolumeVBadge(buyer);
+      }
+      if (commissionReferrer) {
+        this.syncUserVolumeVBadge(commissionReferrer);
+      }
+
+      const enriched = this.attachOrderProductImage(order);
+      this.save();
+      this.logAudit(
+        'ADMIN_ORDER_COMPLETED',
+        `Admin marked order #${order.id} ("${order.productTitle}") as successful ($${settlementAmount.toFixed(2)} USDT)`
+      );
+      this.broadcast('order_updated', {
+        action: 'complete',
+        order: enriched,
+        buyer,
+        buyerId: order.userId
+      });
+      return { order: enriched, buyer };
+    }
+
+    // Cancel & Refund to buyer wallet + restore product stock
+    const alreadyRefunded = this.data.transactions.some(
+      (t) => t.type === 'refund' && t.referenceId === order.id
+    );
+    order.status = 'cancelled';
+    order.settledAt = nowIso;
+
+    const product = this.getProductById(order.productId);
+    if (product) {
+      product.stock += Math.max(1, Math.floor(Number(order.quantity || 1)));
+    }
+
+    if (buyer && settlementAmount > 0 && !alreadyRefunded) {
+      buyer.balance = Number((buyer.balance + settlementAmount).toFixed(2));
+      this.data.transactions.unshift({
+        id: this.makeUniqueId('tx-refnd'),
+        userId: buyer.id,
+        type: 'refund',
+        amount: settlementAmount,
+        balanceAfter: buyer.balance,
+        description: `Order Cancelled & Refunded by Admin: "${order.productTitle}" (+$${settlementAmount.toFixed(2)} USDT)${
+          reason ? ` — ${reason}` : ''
+        }`,
+        status: 'completed',
+        referenceId: order.id,
+        createdAt: nowIso
+      });
+    }
+
+    const enriched = this.attachOrderProductImage(order);
+    this.save();
+    this.logAudit(
+      'ADMIN_ORDER_CANCELLED',
+      `Admin cancelled order #${order.id} ("${order.productTitle}") — refunded $${settlementAmount.toFixed(2)} USDT to ${order.userId}`
+    );
+    this.broadcast('order_updated', {
+      action: 'cancel',
+      order: enriched,
+      buyer,
+      buyerId: order.userId
+    });
+    return { order: enriched, buyer };
   }
 
   // --- DEPOSITS ---
@@ -3025,17 +3458,22 @@ class DatabaseManager {
       throw new Error('This transaction hash has already been submitted.');
     }
 
+    const bdtRate = Math.max(1, Number(settings.bdtExchangeRate || 120));
+    const amountBdt = Number((amount * bdtRate).toFixed(2));
+
     const deposit: DepositRequest = {
       id: this.makeUniqueId('dep'),
       userId: user.id,
       userName: user.name,
       userEmail: user.email,
       amount,
+      amountBdt,
+      bdtRate,
       txHash: txHash.trim(),
       network: netLabel,
       walletAddress: receivingAddress,
       status: 'pending',
-      notes: `Submitted via ${netLabel} (${selectedNetwork?.estimatedTime || '~2 mins'}). Waiting for admin approval.`,
+      notes: `Submitted via ${netLabel} (${selectedNetwork?.estimatedTime || '~2 mins'}) — $${amount.toFixed(2)} USDT (৳${amountBdt.toLocaleString()} BDT @ ৳${bdtRate}/$). Waiting for admin approval.`,
       createdAt: new Date().toISOString()
     };
 
@@ -3044,7 +3482,7 @@ class DatabaseManager {
     this.save();
     this.logAudit(
       'DEPOSIT_SUBMITTED',
-      `Deposit of $${amount} ${netLabel} submitted by ${user.name} (${user.id}). TxHash: ${txHash.slice(0, 10)}...`
+      `Deposit of $${amount} (৳${amountBdt.toLocaleString()} BDT) ${netLabel} submitted by ${user.name} (${user.id}). TxHash: ${txHash.slice(0, 10)}...`
     );
     this.broadcast('deposit_submitted', deposit);
     return deposit;
@@ -3058,6 +3496,10 @@ class DatabaseManager {
     const user = this.getUserById(deposit.userId);
     if (!user) throw new Error('User not found for deposit');
 
+    const bdtRate = Math.max(1, Number(deposit.bdtRate || this.data.settings.bdtExchangeRate || 120));
+    const amountBdt = Number((deposit.amount * bdtRate).toFixed(2));
+    deposit.bdtRate = deposit.bdtRate || bdtRate;
+    deposit.amountBdt = deposit.amountBdt ?? amountBdt;
     deposit.status = 'approved';
     deposit.processedAt = new Date().toISOString();
     if (notes) deposit.notes = notes;
@@ -3073,57 +3515,14 @@ class DatabaseManager {
       type: 'deposit',
       amount: deposit.amount,
       balanceAfter: user.balance,
-      description: `Deposit Approved: $${deposit.amount} USDT (${deposit.network || 'USDT BEP-20'})`,
+      description: `Deposit Approved: $${deposit.amount} USDT (৳${amountBdt.toLocaleString()} BDT · ${deposit.network || 'USDT BEP-20'})`,
       status: 'completed',
       referenceId: deposit.id,
       createdAt: new Date().toISOString()
     };
     this.data.transactions.unshift(depositTx);
 
-    let depReferrer: User | undefined;
-    let depCommissionTx: Transaction | undefined;
-
-    // Check referral deposit bonus commission
-    if (user.referredBy) {
-      const referrer = this.getUserById(user.referredBy);
-      if (referrer && referrer.status === 'active') {
-        const commissionPct = this.data.settings.referralCommissionPercent || 10;
-        const commission = Number(((deposit.amount * commissionPct) / 100).toFixed(2));
-        if (commission > 0) {
-          referrer.balance = Number((referrer.balance + commission).toFixed(2));
-          referrer.totalEarned = Number((referrer.totalEarned + commission).toFixed(2));
-          referrer.referralEarnings = Number((referrer.referralEarnings + commission).toFixed(2));
-
-          depReferrer = referrer;
-          depCommissionTx = {
-            id: this.makeUniqueId('tx-refdep'),
-            userId: referrer.id,
-            type: 'referral_commission',
-            amount: commission,
-            balanceAfter: referrer.balance,
-            description: `${commissionPct}% Referral Commission on deposit by ${user.name}`,
-            status: 'completed',
-            referenceId: deposit.id,
-            createdAt: new Date().toISOString()
-          };
-          this.data.transactions.unshift(depCommissionTx);
-
-          const nowIso = new Date().toISOString();
-          this.upsertReferralRecord(referrer, user, {
-            commissionEarned: commission,
-            isQualified: true,
-            qualifiedAt: nowIso,
-            qualificationSource: 'deposit',
-            createdAt: nowIso
-          });
-        }
-      }
-    }
-
     this.syncUserVolumeVBadge(user);
-    if (depReferrer) {
-      this.syncUserVolumeVBadge(depReferrer);
-    }
 
     this.save();
     this.logAudit('DEPOSIT_APPROVED', `Admin approved deposit ${deposit.id} ($${deposit.amount} USDT) for ${user.name}`);
@@ -3393,76 +3792,12 @@ class DatabaseManager {
 
   private awardFirstClaimReferralBonus(
     user: User,
-    reward: number,
-    claimTitle: string,
-    claimRecordId: string
+    _reward: number,
+    _claimTitle: string,
+    _claimRecordId: string
   ): { referrerId: string; bonusAmount: number; bonusPercent: number } | undefined {
-    const previousClaimsCount = this.data.claims.filter(c => c.userId === user.id).length;
-    const isFirstClaim = previousClaimsCount === 1 && !user.firstTaskBonusPaid;
-    if (!isFirstClaim) return undefined;
-
     user.firstTaskCompleted = true;
-    if (!user.referredBy) return undefined;
-
-    const referrer = this.getUserById(user.referredBy);
-    if (!referrer || referrer.id === user.id || referrer.status !== 'active') return undefined;
-
-    const bonusPercent = this.data.settings.firstTaskBonusPercent ?? 20;
-    const bonusAmount = Number(((reward * bonusPercent) / 100).toFixed(2));
-    if (bonusAmount <= 0) return undefined;
-
-    referrer.balance = Number((referrer.balance + bonusAmount).toFixed(2));
-    referrer.totalEarned = Number((referrer.totalEarned + bonusAmount).toFixed(2));
-    referrer.referralEarnings = Number(((referrer.referralEarnings || 0) + bonusAmount).toFixed(2));
-    user.firstTaskBonusPaid = true;
-
-    const nowIso = new Date().toISOString();
-    const bonusRefTx: Transaction = {
-      id: this.makeUniqueId('tx-reftask'),
-      userId: referrer.id,
-      type: 'referral_commission',
-      amount: bonusAmount,
-      balanceAfter: referrer.balance,
-      description: `${bonusPercent}% First-Claim Referral Bonus from ${user.name} (${claimTitle})`,
-      status: 'completed',
-      referenceId: claimRecordId,
-      createdAt: nowIso
-    };
-    this.data.transactions.unshift(bonusRefTx);
-
-    this.upsertReferralRecord(referrer, user, {
-      commissionEarned: bonusAmount,
-      firstTaskCompleted: true,
-      firstTaskBonusEarned: bonusAmount,
-      firstTaskCompletedAt: nowIso,
-      isQualified: true,
-      qualifiedAt: nowIso,
-      qualificationSource: 'first_task',
-      createdAt: nowIso
-    });
-
-    const firstTaskBonus = {
-      referrerId: referrer.id,
-      bonusAmount,
-      bonusPercent
-    };
-
-    this.logAudit(
-      'REFERRAL_FIRST_TASK_BONUS',
-      `Referrer ${referrer.name} (${referrer.id}) earned $${bonusAmount} USDT (${bonusPercent}%) when ${user.name} (${user.id}) completed "${claimTitle}"`
-    );
-
-    this.broadcast('referral_bonus_earned', {
-      referrerId: referrer.id,
-      referrerBalance: referrer.balance,
-      referredUserId: user.id,
-      referredUserName: user.name,
-      taskTitle: claimTitle,
-      bonusAmount,
-      bonusPercent
-    });
-
-    return firstTaskBonus;
+    return undefined;
   }
 
   public claimProductDailyReward(
@@ -3951,6 +4286,9 @@ class DatabaseManager {
     const pendingDeposits = this.data.deposits.filter(d => d.status === 'pending');
     const pendingWithdrawals = this.data.withdrawals.filter(w => w.status === 'pending');
 
+    const adminOrders = this.data.orders.filter((o) => !o.sellerId);
+    const pendingOrders = adminOrders.filter((o) => o.status === 'processing');
+
     return {
       totalUsers,
       activeUsers,
@@ -3960,8 +4298,12 @@ class DatabaseManager {
       pendingDepositsAmount: Number(pendingDeposits.reduce((sum, d) => sum + d.amount, 0).toFixed(2)),
       pendingWithdrawalsCount: pendingWithdrawals.length,
       pendingWithdrawalsAmount: Number(pendingWithdrawals.reduce((sum, w) => sum + w.amount, 0).toFixed(2)),
-      totalOrdersCount: this.data.orders.length,
-      totalProductsCount: this.data.products.length
+      totalOrdersCount: adminOrders.length,
+      pendingOrdersCount: pendingOrders.length,
+      pendingOrdersAmount: Number(
+        pendingOrders.reduce((sum, o) => sum + Number(o.paidAmount ?? o.productPrice ?? 0), 0).toFixed(2)
+      ),
+      totalProductsCount: this.data.products.filter((p) => !p.sellerId).length
     };
   }
 

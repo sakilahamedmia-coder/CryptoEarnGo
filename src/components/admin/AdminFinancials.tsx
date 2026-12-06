@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { DepositNetworkConfig, WithdrawalMethodConfig, PaymentMethodBadge } from '../../types';
+import {
+  DepositNetworkConfig,
+  WithdrawalMethodConfig,
+  PaymentMethodBadge,
+  DepositRequest,
+  WithdrawalRequest
+} from '../../types';
 import {
   CreditCard,
   ArrowDownToLine,
@@ -17,10 +23,21 @@ import {
   Check,
   Search,
   Wallet,
-  ShoppingBag
+  ShoppingBag,
+  User as UserIcon,
+  Phone,
+  MapPin,
+  FileText,
+  Package,
+  Truck,
+  Mail,
+  ZoomIn,
+  CheckCircle,
+  XCircle
 } from 'lucide-react';
 import { DepositMarketLogo, DEPOSIT_LOGO_PRESETS } from '../DepositMarketLogo';
 import { PaymentMethodSvg } from '../PaymentMethodLogos';
+import { resolveProductImage } from '../../utils/productImages';
 
 async function copyTextReliably(text: string): Promise<boolean> {
   try {
@@ -45,6 +62,55 @@ async function copyTextReliably(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function formatFullDepositTx(dep: DepositRequest, defaultRate: number): string {
+  const rate = dep.bdtRate || defaultRate;
+  const amountBdt = dep.amountBdt ?? Number((dep.amount * rate).toFixed(2));
+  return [
+    `Deposit Transaction ID: ${dep.id}`,
+    `Status: ${dep.status.toUpperCase()}`,
+    `Method / Network: ${dep.network || 'USDT BEP-20'}`,
+    `User: ${dep.userName} (${dep.userId})`,
+    dep.userEmail ? `Email: ${dep.userEmail}` : '',
+    `Amount USDT: $${dep.amount.toFixed(2)} USDT`,
+    `Amount BDT: ৳${amountBdt.toLocaleString()} BDT (@ ৳${rate}/$)`,
+    `Receiving Account / Wallet: ${dep.walletAddress || 'N/A'}`,
+    `Submitted TrxID / TxHash: ${dep.txHash}`,
+    `Requested At: ${new Date(dep.createdAt).toLocaleString()}`,
+    dep.processedAt ? `Processed At: ${new Date(dep.processedAt).toLocaleString()}` : '',
+    dep.notes ? `Notes: ${dep.notes}` : ''
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function formatFullWithdrawalTx(wth: WithdrawalRequest, defaultRate: number): string {
+  const rate = wth.bdtRate || defaultRate;
+  const isBdt = wth.currency === 'BDT' || typeof wth.amountBdt === 'number';
+  const grossBdt = wth.amountBdt ?? Number((wth.amount * rate).toFixed(2));
+  const feeBdt = wth.feeBdt ?? Number((wth.fee * rate).toFixed(2));
+  const netBdt = wth.finalAmountBdt ?? Number((wth.finalAmount * rate).toFixed(2));
+  const feePct = wth.feePercent ?? (wth.amount > 0 ? Number(((wth.fee / wth.amount) * 100).toFixed(1)) : 0);
+
+  return [
+    `Withdrawal Transaction ID: ${wth.id}`,
+    `Status: ${wth.status.toUpperCase()}`,
+    `Payout Method / Network: ${wth.network || wth.methodId || 'USDT'}`,
+    `Currency: ${isBdt ? 'BDT' : 'USDT'} (Rate: ৳${rate}/$)`,
+    `User: ${wth.userName} (${wth.userId})`,
+    wth.userEmail ? `Email: ${wth.userEmail}` : '',
+    `Recipient Account / Address: ${wth.toAddress}`,
+    `Gross Amount: $${wth.amount.toFixed(2)} USDT / ৳${grossBdt.toLocaleString()} BDT`,
+    `Fee / Charge (${feePct}%): $${wth.fee.toFixed(2)} USDT / ৳${feeBdt.toLocaleString()} BDT`,
+    `Net Payout: $${wth.finalAmount.toFixed(2)} USDT / ৳${netBdt.toLocaleString()} BDT`,
+    `Payout TrxID / TxHash: ${wth.txHash || 'Pending Settlement'}`,
+    `Requested At: ${new Date(wth.createdAt).toLocaleString()}`,
+    wth.processedAt ? `Processed At: ${new Date(wth.processedAt).toLocaleString()}` : '',
+    wth.notes ? `Notes: ${wth.notes}` : ''
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 const DEFAULT_ADMIN_DEPOSIT_NETWORKS: DepositNetworkConfig[] = [
@@ -258,17 +324,29 @@ function getExplorerUrl(networkName: string | undefined, txHash: string): string
   return `https://bscscan.com/tx/${txHash}`;
 }
 
-export const AdminFinancials: React.FC = () => {
+interface AdminFinancialsProps {
+  initialTab?: 'deposits' | 'withdrawals' | 'orders' | 'settings';
+  tabTrigger?: number;
+  ordersOnly?: boolean;
+}
+
+export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
+  initialTab,
+  tabTrigger,
+  ordersOnly = false
+}) => {
   const {
     allDeposits,
     allWithdrawals,
     allOrders,
     allUsers,
+    products,
     settings,
     approveDeposit,
     rejectDeposit,
     approveWithdrawal,
     rejectWithdrawal,
+    resolveAdminOrder,
     updateSettings,
     addDepositMarket,
     updateDepositMarket,
@@ -277,7 +355,17 @@ export const AdminFinancials: React.FC = () => {
     addToast
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'deposits' | 'withdrawals' | 'orders' | 'settings'>('deposits');
+  const [activeTab, setActiveTab] = useState<'deposits' | 'withdrawals' | 'orders' | 'settings'>(
+    ordersOnly ? 'orders' : initialTab || 'deposits'
+  );
+
+  useEffect(() => {
+    if (ordersOnly) {
+      setActiveTab('orders');
+    } else if (tabTrigger && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [tabTrigger, initialTab, ordersOnly]);
 
   // Form states for system financial settings
   const [walletAddress, setWalletAddress] = useState(settings?.usdtBep20Address || '');
@@ -328,6 +416,28 @@ export const AdminFinancials: React.FC = () => {
   const [copiedAddressKey, setCopiedAddressKey] = useState<string | null>(null);
   const [withdrawalAddressSearch, setWithdrawalAddressSearch] = useState('');
   const [withdrawalAddressStatus, setWithdrawalAddressStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [depositQueueStatus, setDepositQueueStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [withdrawalQueueStatus, setWithdrawalQueueStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | 'completed' | 'processing' | 'cancelled'>('all');
+  const [orderPaymentFilter, setOrderPaymentFilter] = useState<'all' | 'full' | 'delivery_only'>('all');
+  const [copiedOrderKey, setCopiedOrderKey] = useState<string | null>(null);
+  const [processingOrderId, setProcessingOrderId] = useState<string | null>(null);
+  const [previewOrderImage, setPreviewOrderImage] = useState<{
+    image: string;
+    title: string;
+    orderId: string;
+  } | null>(null);
+  const [failedOrderImgIds, setFailedOrderImgIds] = useState<Record<string, boolean>>({});
+
+  const handleAdminOrderAction = async (orderId: string, action: 'complete' | 'cancel') => {
+    setProcessingOrderId(orderId);
+    try {
+      await resolveAdminOrder(orderId, action);
+    } finally {
+      setProcessingOrderId((prev) => (prev === orderId ? null : prev));
+    }
+  };
 
   useEffect(() => {
     if (settings) {
@@ -364,6 +474,18 @@ export const AdminFinancials: React.FC = () => {
       setTimeout(() => setCopiedAddressKey((prev) => (prev === key ? null : prev)), 2000);
     } else {
       addToast('Unable to copy automatically. Please copy manually.', 'warning');
+    }
+  };
+
+  const handleCopyOrderField = async (key: string, value: string, label: string) => {
+    if (!value) return;
+    const ok = await copyTextReliably(value);
+    if (ok) {
+      setCopiedOrderKey(key);
+      addToast(`${label} copied!`, 'success');
+      setTimeout(() => setCopiedOrderKey((prev) => (prev === key ? null : prev)), 2000);
+    } else {
+      addToast(`Unable to copy ${label}.`, 'warning');
     }
   };
 
@@ -562,24 +684,46 @@ export const AdminFinancials: React.FC = () => {
     setRejectWthId(null);
   };
 
-  const pendingDeposits = allDeposits.filter(d => d.status === 'pending');
-  const pendingWithdrawals = allWithdrawals.filter(w => w.status === 'pending');
+  const byPendingThenNewest = <T extends { status: string; createdAt: string }>(a: T, b: T) => {
+    if (a.status === 'pending' && b.status !== 'pending') return -1;
+    if (a.status !== 'pending' && b.status === 'pending') return 1;
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  };
+
+  const pendingDeposits = [...allDeposits]
+    .filter((d) => d.status === 'pending')
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const pendingWithdrawals = [...allWithdrawals]
+    .filter((w) => w.status === 'pending')
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const filteredDeposits = [...allDeposits]
+    .filter((d) => depositQueueStatus === 'all' || d.status === depositQueueStatus)
+    .sort(byPendingThenNewest);
+
+  const filteredWithdrawals = [...allWithdrawals]
+    .filter((w) => withdrawalQueueStatus === 'all' || w.status === withdrawalQueueStatus)
+    .sort(byPendingThenNewest);
+
   const selectedApproveWithdrawal = approveWthId
     ? allWithdrawals.find((w) => w.id === approveWthId) || null
     : null;
 
-  const filteredWithdrawalAddresses = allWithdrawals.filter((w) => {
-    const matchesStatus =
-      withdrawalAddressStatus === 'all' || w.status === withdrawalAddressStatus;
-    const term = withdrawalAddressSearch.trim().toLowerCase();
-    const matchesSearch =
-      !term ||
-      w.userId.toLowerCase().includes(term) ||
-      w.userName.toLowerCase().includes(term) ||
-      w.toAddress.toLowerCase().includes(term) ||
-      w.id.toLowerCase().includes(term);
-    return matchesStatus && matchesSearch;
-  });
+  const filteredWithdrawalAddresses = [...allWithdrawals]
+    .filter((w) => {
+      const matchesStatus =
+        withdrawalAddressStatus === 'all' || w.status === withdrawalAddressStatus;
+      const term = withdrawalAddressSearch.trim().toLowerCase();
+      const matchesSearch =
+        !term ||
+        w.userId.toLowerCase().includes(term) ||
+        w.userName.toLowerCase().includes(term) ||
+        w.toAddress.toLowerCase().includes(term) ||
+        String(w.network || '').toLowerCase().includes(term) ||
+        w.id.toLowerCase().includes(term);
+      return matchesStatus && matchesSearch;
+    })
+    .sort(byPendingThenNewest);
 
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
@@ -587,77 +731,219 @@ export const AdminFinancials: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-white tracking-tight flex items-center space-x-2">
-            <CreditCard className="w-6 h-6 text-emerald-400" />
-            <span>Financials & Blockchain Gateway</span>
+            {ordersOnly ? (
+              <Package className="w-6 h-6 text-cyan-400" />
+            ) : (
+              <CreditCard className="w-6 h-6 text-emerald-400" />
+            )}
+            <span>{ordersOnly ? 'Customer Order History' : 'Financials & Blockchain Gateway'}</span>
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Validate BEP-20 transaction hashes, approve withdrawals, and manage global deposit wallet addresses.
+            {ordersOnly
+              ? 'Full customer order records with product photo, delivery charge vs full payment breakdown, and 1-tap copy for every customer field.'
+              : 'Validate BEP-20 transaction hashes, approve withdrawals, and manage global deposit wallet addresses.'}
           </p>
         </div>
 
         {/* Tab switch */}
-        <div className="flex flex-wrap bg-slate-900 p-1 rounded-xl border border-slate-800 self-start sm:self-auto gap-1">
-          <button
-            onClick={() => setActiveTab('deposits')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 ${
-              activeTab === 'deposits'
-                ? 'bg-amber-500 text-slate-950 shadow-md'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <ArrowDownToLine className="w-3.5 h-3.5" />
-            <span>Deposits ({pendingDeposits.length})</span>
-          </button>
+        {!ordersOnly && (
+          <div className="flex flex-wrap bg-slate-900 p-1 rounded-xl border border-slate-800 self-start sm:self-auto gap-1">
+            <button
+              onClick={() => setActiveTab('deposits')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 ${
+                activeTab === 'deposits'
+                  ? 'bg-amber-500 text-slate-950 shadow-md'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <ArrowDownToLine className="w-3.5 h-3.5" />
+              <span>Deposits ({pendingDeposits.length})</span>
+            </button>
 
-          <button
-            onClick={() => setActiveTab('withdrawals')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 ${
-              activeTab === 'withdrawals'
-                ? 'bg-emerald-500 text-slate-950 shadow-md'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <ArrowUpFromLine className="w-3.5 h-3.5" />
-            <span>Withdrawals ({pendingWithdrawals.length})</span>
-          </button>
+            <button
+              onClick={() => setActiveTab('withdrawals')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 ${
+                activeTab === 'withdrawals'
+                  ? 'bg-emerald-500 text-slate-950 shadow-md'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <ArrowUpFromLine className="w-3.5 h-3.5" />
+              <span>Withdrawals ({pendingWithdrawals.length})</span>
+            </button>
 
-          <button
-            onClick={() => setActiveTab('orders')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 ${
-              activeTab === 'orders'
-                ? 'bg-cyan-500 text-slate-950 shadow-md'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            <span>Orders ({allOrders.length})</span>
-          </button>
+            <button
+              onClick={() => setActiveTab('orders')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 ${
+                activeTab === 'orders'
+                  ? 'bg-cyan-500 text-slate-950 shadow-md'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>Orders ({allOrders.length})</span>
+            </button>
 
-          <button
-            onClick={() => setActiveTab('settings')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 ${
-              activeTab === 'settings'
-                ? 'bg-slate-700 text-white shadow-md'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Settings className="w-3.5 h-3.5" />
-            <span>Markets & Rules</span>
-          </button>
-        </div>
+            <button
+              onClick={() => setActiveTab('settings')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 ${
+                activeTab === 'settings'
+                  ? 'bg-slate-700 text-white shadow-md'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Markets &amp; Rules</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 1. DEPOSITS QUEUE & HISTORY */}
       {activeTab === 'deposits' && (
         <div className="space-y-4">
+          {pendingDeposits.length > 0 && (
+            <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xl">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div className="flex items-center space-x-2">
+                  <ArrowDownToLine className="w-4 h-4 text-amber-400" />
+                  <h2 className="text-xs font-black text-white uppercase tracking-wider">
+                    Pending Deposits ({pendingDeposits.length}) — Payment Method &amp; Logo Queue
+                  </h2>
+                </div>
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 tabular-nums">
+                  Instant Sync
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {pendingDeposits.map((dep) => {
+                  const defaultRate = Math.max(1, Number(settings?.bdtExchangeRate || 120));
+                  const rate = dep.bdtRate || defaultRate;
+                  const depBdt = dep.amountBdt ?? Number((dep.amount * rate).toFixed(2));
+                  const methodLabel = dep.network || 'USDT BEP-20';
+                  const fullDepTx = formatFullDepositTx(dep, defaultRate);
+                  const isHashCopied = copiedAddressKey === `pending-dep-hash-${dep.id}`;
+                  const isFullCopied = copiedAddressKey === `pending-dep-full-${dep.id}`;
+                  return (
+                    <div
+                      key={`pending-dep-${dep.id}`}
+                      className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center space-x-2.5 min-w-0">
+                          <DepositMarketLogo network={dep.network} className="w-10 h-10 rounded-xl shrink-0" />
+                          <div className="min-w-0">
+                            <div className="flex items-center flex-wrap gap-1.5">
+                              <span className="font-black text-emerald-400 text-sm tabular-nums">
+                                +${dep.amount.toFixed(2)} USDT
+                              </span>
+                              <span className="text-[11px] font-bold text-cyan-300 tabular-nums">
+                                (৳{depBdt.toLocaleString()} BDT)
+                              </span>
+                            </div>
+                            <div className="flex items-center flex-wrap gap-1.5 mt-0.5">
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-amber-300">
+                                {methodLabel}
+                              </span>
+                              <span className="text-[11px] text-slate-400 truncate">
+                                {dep.userName} ({dep.userId}) · <span className="font-mono text-cyan-400">{dep.id}</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30 uppercase shrink-0">
+                          pending
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl p-2">
+                        <span className="font-mono text-[11px] text-slate-200 break-all select-all leading-snug">
+                          TrxID / TxHash: {dep.txHash}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyOrderField(`pending-dep-hash-${dep.id}`, dep.txHash, 'Deposit TrxID / TxHash')}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-black flex items-center space-x-1 shrink-0 whitespace-nowrap transition-colors ${
+                            copiedOrderKey === `pending-dep-hash-${dep.id}` || isHashCopied
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                          }`}
+                        >
+                          {copiedOrderKey === `pending-dep-hash-${dep.id}` ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedOrderKey === `pending-dep-hash-${dep.id}` ? 'Copied' : 'Copy TrxID'}</span>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] text-slate-500">
+                            {new Date(dep.createdAt).toLocaleString()}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyOrderField(`pending-dep-full-${dep.id}`, fullDepTx, 'Full Deposit Transaction')}
+                            className={`whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center space-x-1 border transition-colors ${
+                              copiedOrderKey === `pending-dep-full-${dep.id}` || isFullCopied
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                : 'bg-slate-900 hover:bg-slate-800 text-cyan-300 border-slate-700'
+                            }`}
+                          >
+                            {copiedOrderKey === `pending-dep-full-${dep.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedOrderKey === `pending-dep-full-${dep.id}` ? 'Copied Full Tx' : 'Copy Full Tx'}</span>
+                          </button>
+                        </div>
+                        <div className="flex items-center space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setRejectDepId(dep.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30"
+                          >
+                            Reject
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => approveDeposit(dep.id, `Verified (${methodLabel})`)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
+                          >
+                            Approve ({methodLabel})
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-            <div className="p-4 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
-              <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center space-x-2">
-                <span>Multi-Network USDT Deposits Ledger & Approval Queue</span>
-              </h2>
-              <span className="text-xs text-amber-400 font-bold tabular-nums">
-                {pendingDeposits.length} pending review
-              </span>
+            <div className="p-4 border-b border-slate-800 bg-slate-950/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="flex items-center justify-between sm:justify-start gap-3">
+                <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center space-x-2">
+                  <span>Multi-Network Deposits Ledger &amp; Approval Queue</span>
+                </h2>
+                <span className="text-xs text-amber-400 font-bold tabular-nums">
+                  {pendingDeposits.length} pending
+                </span>
+              </div>
+
+              <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 self-start sm:self-auto overflow-x-auto">
+                {(['all', 'pending', 'approved', 'rejected'] as const).map((statusKey) => (
+                  <button
+                    key={statusKey}
+                    type="button"
+                    onClick={() => setDepositQueueStatus(statusKey)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold capitalize transition-all whitespace-nowrap ${
+                      depositQueueStatus === statusKey
+                        ? 'bg-amber-500 text-slate-950 shadow-sm'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {statusKey === 'pending' ? `Pending (${pendingDeposits.length})` : statusKey}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -665,37 +951,71 @@ export const AdminFinancials: React.FC = () => {
                 <thead className="bg-slate-950/80 text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-800">
                   <tr>
                     <th className="py-3 px-4">User</th>
-                    <th className="py-3 px-4">Amount & Network</th>
+                    <th className="py-3 px-4">Amount &amp; Payment Method</th>
                     <th className="py-3 px-4">Submitted TxHash (TxID)</th>
-                    <th className="py-3 px-4">Date & Time</th>
+                    <th className="py-3 px-4">Date &amp; Time</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
-                  {allDeposits.map((dep) => (
+                  {filteredDeposits.map((dep) => {
+                    const defaultRate = Math.max(1, Number(settings?.bdtExchangeRate || 120));
+                    const fullDepTx = formatFullDepositTx(dep, defaultRate);
+                    return (
                     <tr key={dep.id} className="hover:bg-slate-800/40 transition-colors">
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-white">{dep.userName}</div>
                         <div className="text-[10px] text-slate-400">{dep.userEmail}</div>
-                        <span className="text-[10px] font-mono text-amber-400 font-bold">
-                          {dep.userId}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] font-mono text-amber-400 font-bold">
+                            {dep.userId}
+                          </span>
+                          <span className="text-[10px] font-mono text-cyan-400">
+                            {dep.id}
+                          </span>
+                        </div>
                       </td>
 
-                      <td className="py-3.5 px-4">
-                        <div className="font-black text-emerald-400 text-sm tabular-nums">
-                          +${dep.amount.toFixed(2)} USDT
-                        </div>
-                        <div className="flex items-center space-x-1.5 text-[10px] font-semibold text-amber-300 mt-0.5">
-                          <DepositMarketLogo network={dep.network} className="w-3.5 h-3.5 shrink-0" />
-                          <span>{dep.network || 'USDT BEP-20'}</span>
+                      <td className="py-3.5 px-4 tabular-nums">
+                        <div className="flex items-center space-x-2.5">
+                          <DepositMarketLogo network={dep.network} className="w-7 h-7 rounded-lg shrink-0" />
+                          <div>
+                            <div className="font-black text-emerald-400 text-sm">
+                              +${dep.amount.toFixed(2)} USDT
+                            </div>
+                            <div className="text-[11px] font-bold text-cyan-300">
+                              ৳{(
+                                dep.amountBdt ??
+                                Number((dep.amount * defaultRate).toFixed(2))
+                              ).toLocaleString()} BDT
+                              <span className="text-[9px] text-slate-400 font-normal ml-1">
+                                (@ ৳{dep.bdtRate || defaultRate}/$)
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-bold text-amber-300 mt-0.5">
+                              {dep.network || 'USDT BEP-20'}
+                            </div>
+                          </div>
                         </div>
                       </td>
 
                       <td className="py-3.5 px-4 font-mono text-[11px] text-slate-300">
-                        <div className="flex items-center space-x-2 bg-slate-950 px-2 py-1 rounded border border-slate-800 max-w-xs truncate">
+                        <div className="flex items-center space-x-2 bg-slate-950 px-2 py-1 rounded border border-slate-800 max-w-xs">
                           <span className="truncate select-all">{dep.txHash}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyOrderField(`row-dep-hash-${dep.id}`, dep.txHash, 'Deposit TrxID / TxHash')}
+                            className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded font-sans text-[10px] font-bold flex items-center space-x-1 transition-colors ${
+                              copiedOrderKey === `row-dep-hash-${dep.id}`
+                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                : 'bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700'
+                            }`}
+                            title="Copy TrxID / TxHash"
+                          >
+                            {copiedOrderKey === `row-dep-hash-${dep.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedOrderKey === `row-dep-hash-${dep.id}` ? 'Copied' : 'Copy'}</span>
+                          </button>
                           {!['bkash', 'nagad', 'rocket', 'upay', 'binance'].some((k) =>
                             String(dep.network || '').toLowerCase().includes(k)
                           ) && (
@@ -731,27 +1051,49 @@ export const AdminFinancials: React.FC = () => {
                       </td>
 
                       <td className="py-3.5 px-4 text-right">
-                        {dep.status === 'pending' ? (
-                          <div className="flex items-center justify-end space-x-1.5">
-                            <button
-                              onClick={() => setRejectDepId(dep.id)}
-                              className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30"
-                            >
-                              Reject
-                            </button>
-                            <button
-                              onClick={() => approveDeposit(dep.id, 'Verified via BscScan')}
-                              className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
-                            >
-                              Approve
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-[10px] text-slate-500 italic">Completed</span>
-                        )}
+                        <div className="flex items-center justify-end flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyOrderField(`row-dep-full-${dep.id}`, fullDepTx, 'Full Deposit Transaction')}
+                            className={`whitespace-nowrap px-2 py-1 rounded-lg text-[10px] font-bold flex items-center space-x-1 border transition-colors ${
+                              copiedOrderKey === `row-dep-full-${dep.id}`
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                : 'bg-slate-950 hover:bg-slate-800 text-cyan-300 border-slate-700'
+                            }`}
+                            title="Copy Full Deposit Transaction"
+                          >
+                            {copiedOrderKey === `row-dep-full-${dep.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedOrderKey === `row-dep-full-${dep.id}` ? 'Copied Tx' : 'Copy Full Tx'}</span>
+                          </button>
+
+                          {dep.status === 'pending' && (
+                            <>
+                              <button
+                                onClick={() => setRejectDepId(dep.id)}
+                                className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30"
+                              >
+                                Reject
+                              </button>
+                              <button
+                                onClick={() => approveDeposit(dep.id, `Verified (${dep.network || 'USDT'})`)}
+                                className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
+                              >
+                                Approve
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
-                  ))}
+                  );
+                  })}
+                  {filteredDeposits.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-xs text-slate-500">
+                        No deposit records match the selected status filter.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -762,6 +1104,139 @@ export const AdminFinancials: React.FC = () => {
       {/* 2. WITHDRAWALS QUEUE & ADDRESS COPY CENTER */}
       {activeTab === 'withdrawals' && (
         <div className="space-y-5">
+          {pendingWithdrawals.length > 0 && (
+            <div className="bg-slate-900 border border-emerald-500/30 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xl">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div className="flex items-center space-x-2">
+                  <ArrowUpFromLine className="w-4 h-4 text-emerald-400" />
+                  <h2 className="text-xs font-black text-white uppercase tracking-wider">
+                    Pending Withdrawals ({pendingWithdrawals.length}) — Payout Method &amp; Logo Queue
+                  </h2>
+                </div>
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 tabular-nums">
+                  Instant Sync
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {pendingWithdrawals.map((wth) => {
+                  const defaultRate = Math.max(1, Number(settings?.bdtExchangeRate || 120));
+                  const isBdt = wth.currency === 'BDT' || typeof wth.amountBdt === 'number';
+                  const methodLabel = wth.network || wth.methodId || 'USDT';
+                  const copyKey = `pending-wth-${wth.id}`;
+                  const isCopied = copiedAddressKey === copyKey;
+                  const fullWthTx = formatFullWithdrawalTx(wth, defaultRate);
+                  return (
+                    <div
+                      key={copyKey}
+                      className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center space-x-2.5 min-w-0">
+                          <DepositMarketLogo
+                            network={wth.methodId || wth.network}
+                            className="w-10 h-10 rounded-xl shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center flex-wrap gap-1.5">
+                              <span className="font-black text-white text-sm tabular-nums">
+                                {isBdt
+                                  ? `৳${Number(wth.amountBdt ?? 0).toFixed(0)} BDT`
+                                  : `$${wth.amount.toFixed(2)} USDT`}
+                              </span>
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-emerald-300">
+                                {methodLabel}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {wth.userName} ({wth.userId}) · <span className="font-mono text-cyan-400">{wth.id}</span> · Net:{' '}
+                              <strong className="text-emerald-400 tabular-nums">
+                                {isBdt
+                                  ? `৳${Number(wth.finalAmountBdt ?? 0).toFixed(2)} BDT`
+                                  : `$${wth.finalAmount.toFixed(2)} USDT`}
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30 uppercase shrink-0">
+                          pending
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl p-2">
+                        <span className="font-mono text-[11px] text-slate-200 break-all select-all leading-snug">
+                          {wth.toAddress}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyWithdrawalAddress(copyKey, wth.toAddress)}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-black flex items-center space-x-1 shrink-0 whitespace-nowrap transition-colors ${
+                            isCopied
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                          }`}
+                        >
+                          {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] text-slate-500">
+                            {new Date(wth.createdAt).toLocaleString()}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyOrderField(`pending-wth-full-${wth.id}`, fullWthTx, 'Full Withdrawal Transaction')}
+                            className={`whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center space-x-1 border transition-colors ${
+                              copiedOrderKey === `pending-wth-full-${wth.id}`
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                : 'bg-slate-900 hover:bg-slate-800 text-cyan-300 border-slate-700'
+                            }`}
+                          >
+                            {copiedOrderKey === `pending-wth-full-${wth.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedOrderKey === `pending-wth-full-${wth.id}` ? 'Copied Full Tx' : 'Copy Full Tx'}</span>
+                          </button>
+                        </div>
+                        <div className="flex items-center space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setRejectWthId(wth.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30"
+                          >
+                            Reject &amp; Refund
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setApproveWthId(wth.id);
+                              const prefixMap: Record<string, string> = {
+                                BKASH: 'BKS',
+                                NAGAD: 'NGD',
+                                ROCKET: 'RKT',
+                                UPAY: 'UPY'
+                              };
+                              const pfx = prefixMap[String(wth.methodId || '').toUpperCase()];
+                              setCustomTxHash(
+                                pfx
+                                  ? `${pfx}-${Date.now().toString(36).toUpperCase()}`
+                                  : `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
+                              );
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
+                          >
+                            Approve ({methodLabel})
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* DEDICATED USER WITHDRAWAL ADDRESSES COPY SECTION */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-800 pb-3">
@@ -787,7 +1262,7 @@ export const AdminFinancials: React.FC = () => {
                   type="text"
                   value={withdrawalAddressSearch}
                   onChange={(e) => setWithdrawalAddressSearch(e.target.value)}
-                  placeholder="Search by User ID, name, or withdrawal address..."
+                  placeholder="Search by User ID, name, method, or withdrawal address..."
                   className="w-full min-h-[40px] bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
                 {withdrawalAddressSearch && (
@@ -824,8 +1299,10 @@ export const AdminFinancials: React.FC = () => {
             {filteredWithdrawalAddresses.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {filteredWithdrawalAddresses.map((wth) => {
+                  const defaultRate = Math.max(1, Number(settings?.bdtExchangeRate || 120));
                   const copyKey = `card-${wth.id}`;
                   const isCopied = copiedAddressKey === copyKey;
+                  const fullWthTx = formatFullWithdrawalTx(wth, defaultRate);
                   return (
                     <div
                       key={copyKey}
@@ -833,14 +1310,17 @@ export const AdminFinancials: React.FC = () => {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="flex items-center space-x-2">
-                            <PaymentMethodSvg
-                              method={resolveBdMethodBadge(wth.methodId || wth.network)}
-                              className="w-5 h-5 rounded shrink-0"
+                          <div className="flex items-center space-x-2 flex-wrap">
+                            <DepositMarketLogo
+                              network={wth.methodId || wth.network}
+                              className="w-6 h-6 rounded-md shrink-0"
                             />
                             <span className="text-xs font-black text-white truncate">{wth.userName}</span>
                             <span className="text-[10px] font-mono text-amber-400 font-bold shrink-0">
                               {wth.userId}
+                            </span>
+                            <span className="text-[10px] font-mono text-cyan-400 shrink-0">
+                              {wth.id}
                             </span>
                           </div>
                           <div className="text-[11px] text-slate-400 mt-1 tabular-nums flex flex-wrap items-center gap-x-1.5">
@@ -885,7 +1365,7 @@ export const AdminFinancials: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleCopyWithdrawalAddress(copyKey, wth.toAddress)}
-                          className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-black flex items-center space-x-1.5 shrink-0 transition-colors ${
+                          className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-black flex items-center space-x-1.5 shrink-0 whitespace-nowrap transition-colors ${
                             isCopied
                               ? 'bg-emerald-500 text-slate-950'
                               : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
@@ -893,6 +1373,44 @@ export const AdminFinancials: React.FC = () => {
                         >
                           {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                           <span>{isCopied ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+
+                      {wth.txHash && (
+                        <div className="flex items-center justify-between gap-2 bg-slate-900/70 border border-slate-800/80 rounded-xl px-2.5 py-1.5">
+                          <span className="font-mono text-[10px] text-emerald-300 break-all select-all leading-snug">
+                            Payout TrxID: {wth.txHash}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyOrderField(`card-trx-${wth.id}`, wth.txHash || '', 'Payout TrxID / TxHash')}
+                            className={`shrink-0 whitespace-nowrap px-2 py-1 rounded-md text-[10px] font-bold flex items-center space-x-1 border transition-colors ${
+                              copiedOrderKey === `card-trx-${wth.id}`
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                            }`}
+                          >
+                            {copiedOrderKey === `card-trx-${wth.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedOrderKey === `card-trx-${wth.id}` ? 'Copied' : 'Copy TrxID'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <span className="text-[10px] text-slate-500">
+                          {new Date(wth.createdAt).toLocaleString()}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyOrderField(`card-full-${wth.id}`, fullWthTx, 'Full Withdrawal Transaction')}
+                          className={`whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center space-x-1 border transition-colors ${
+                            copiedOrderKey === `card-full-${wth.id}`
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                              : 'bg-slate-900 hover:bg-slate-800 text-cyan-300 border-slate-700'
+                          }`}
+                        >
+                          {copiedOrderKey === `card-full-${wth.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedOrderKey === `card-full-${wth.id}` ? 'Copied Full Tx' : 'Copy Full Tx'}</span>
                         </button>
                       </div>
                     </div>
@@ -907,13 +1425,32 @@ export const AdminFinancials: React.FC = () => {
           </div>
 
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-            <div className="p-4 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
-              <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center space-x-2">
-                <span>Withdrawal Requests & Payout Queue</span>
-              </h2>
-              <span className="text-xs text-emerald-400 font-bold">
-                {pendingWithdrawals.length} pending payouts
-              </span>
+            <div className="p-4 border-b border-slate-800 bg-slate-950/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="flex items-center justify-between sm:justify-start gap-3">
+                <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center space-x-2">
+                  <span>Withdrawal Requests &amp; Payout Queue</span>
+                </h2>
+                <span className="text-xs text-emerald-400 font-bold tabular-nums">
+                  {pendingWithdrawals.length} pending
+                </span>
+              </div>
+
+              <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 self-start sm:self-auto overflow-x-auto">
+                {(['all', 'pending', 'approved', 'rejected'] as const).map((statusKey) => (
+                  <button
+                    key={statusKey}
+                    type="button"
+                    onClick={() => setWithdrawalQueueStatus(statusKey)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold capitalize transition-all whitespace-nowrap ${
+                      withdrawalQueueStatus === statusKey
+                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {statusKey === 'pending' ? `Pending (${pendingWithdrawals.length})` : statusKey}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -922,24 +1459,31 @@ export const AdminFinancials: React.FC = () => {
                   <tr>
                     <th className="py-3 px-4">User</th>
                     <th className="py-3 px-4">Gross Amount</th>
-                    <th className="py-3 px-4">Fee & Net</th>
-                    <th className="py-3 px-4">Target Account / Address</th>
+                    <th className="py-3 px-4">Fee &amp; Net</th>
+                    <th className="py-3 px-4">Method &amp; Account / Address</th>
                     <th className="py-3 px-4">Date</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
-                  {allWithdrawals.map((wth) => {
+                  {filteredWithdrawals.map((wth) => {
+                    const defaultRate = Math.max(1, Number(settings?.bdtExchangeRate || 120));
                     const isBdt = wth.currency === 'BDT' || typeof wth.amountBdt === 'number';
+                    const fullWthTx = formatFullWithdrawalTx(wth, defaultRate);
                     return (
                     <tr key={wth.id} className="hover:bg-slate-800/40 transition-colors">
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-white">{wth.userName}</div>
                         <div className="text-[10px] text-slate-400">{wth.userEmail}</div>
-                        <span className="text-[10px] font-mono text-amber-400 font-bold">
-                          {wth.userId}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] font-mono text-amber-400 font-bold">
+                            {wth.userId}
+                          </span>
+                          <span className="text-[10px] font-mono text-cyan-400">
+                            {wth.id}
+                          </span>
+                        </div>
                       </td>
 
                       <td className="py-3.5 px-4 tabular-nums">
@@ -968,10 +1512,10 @@ export const AdminFinancials: React.FC = () => {
                       </td>
 
                       <td className="py-3.5 px-4 font-mono text-[11px] text-slate-300">
-                        <div className="flex items-center space-x-1.5 text-[11px] font-sans font-bold text-white mb-1">
-                          <PaymentMethodSvg
-                            method={resolveBdMethodBadge(wth.methodId || wth.network)}
-                            className="w-4 h-4 rounded shrink-0"
+                        <div className="flex items-center space-x-2 text-[11px] font-sans font-bold text-white mb-1.5">
+                          <DepositMarketLogo
+                            network={wth.methodId || wth.network}
+                            className="w-6 h-6 rounded-md shrink-0"
                           />
                           <span>{wth.network}</span>
                         </div>
@@ -980,7 +1524,7 @@ export const AdminFinancials: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleCopyWithdrawalAddress(`row-${wth.id}`, wth.toAddress)}
-                            className={`shrink-0 px-2 py-0.5 rounded font-sans text-[10px] font-bold flex items-center space-x-1 transition-colors ${
+                            className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded font-sans text-[10px] font-bold flex items-center space-x-1 transition-colors ${
                               copiedAddressKey === `row-${wth.id}`
                                 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                                 : 'bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700'
@@ -995,6 +1539,26 @@ export const AdminFinancials: React.FC = () => {
                             <span>{copiedAddressKey === `row-${wth.id}` ? 'Copied' : 'Copy'}</span>
                           </button>
                         </div>
+                        {wth.txHash && (
+                          <div className="flex items-center space-x-2 bg-slate-950/70 px-2 py-1 rounded border border-slate-800/80 max-w-xs mt-1">
+                            <span className="text-[10px] text-emerald-300 truncate select-all">
+                              TrxID: {wth.txHash}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyOrderField(`row-wth-trx-${wth.id}`, wth.txHash || '', 'Payout TrxID / TxHash')}
+                              className={`shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded font-sans text-[10px] font-bold flex items-center space-x-1 transition-colors ${
+                                copiedOrderKey === `row-wth-trx-${wth.id}`
+                                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700'
+                              }`}
+                              title="Copy full payout TrxID / TxHash"
+                            >
+                              {copiedOrderKey === `row-wth-trx-${wth.id}` ? <Check className="w-2.5 h-2.5" /> : <Copy className="w-2.5 h-2.5" />}
+                              <span>{copiedOrderKey === `row-wth-trx-${wth.id}` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4 text-slate-400 text-[11px]">
@@ -1016,44 +1580,63 @@ export const AdminFinancials: React.FC = () => {
                       </td>
 
                       <td className="py-3.5 px-4 text-right">
-                        {wth.status === 'pending' ? (
-                          <div className="flex items-center justify-end space-x-1.5">
-                            <button
-                              onClick={() => setRejectWthId(wth.id)}
-                              className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30"
-                            >
-                              Reject & Refund
-                            </button>
-                            <button
-                              onClick={() => {
-                                setApproveWthId(wth.id);
-                                const prefixMap: Record<string, string> = {
-                                  BKASH: 'BKS',
-                                  NAGAD: 'NGD',
-                                  ROCKET: 'RKT',
-                                  UPAY: 'UPY'
-                                };
-                                const pfx = prefixMap[String(wth.methodId || '').toUpperCase()];
-                                setCustomTxHash(
-                                  pfx
-                                    ? `${pfx}-${Date.now().toString(36).toUpperCase()}`
-                                    : `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
-                                );
-                              }}
-                              className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
-                            >
-                              Approve Payout
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="text-[10px] font-mono text-emerald-400 truncate max-w-[140px]">
-                            {wth.txHash ? `Trx: ${wth.txHash.slice(0, 12)}` : 'Completed'}
-                          </div>
-                        )}
+                        <div className="flex items-center justify-end flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyOrderField(`row-wth-full-${wth.id}`, fullWthTx, 'Full Withdrawal Transaction')}
+                            className={`whitespace-nowrap px-2 py-1 rounded-lg text-[10px] font-bold flex items-center space-x-1 border transition-colors ${
+                              copiedOrderKey === `row-wth-full-${wth.id}`
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                : 'bg-slate-950 hover:bg-slate-800 text-cyan-300 border-slate-700'
+                            }`}
+                            title="Copy Full Withdrawal Transaction"
+                          >
+                            {copiedOrderKey === `row-wth-full-${wth.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedOrderKey === `row-wth-full-${wth.id}` ? 'Copied Tx' : 'Copy Full Tx'}</span>
+                          </button>
+
+                          {wth.status === 'pending' && (
+                            <>
+                              <button
+                                onClick={() => setRejectWthId(wth.id)}
+                                className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30"
+                              >
+                                Reject &amp; Refund
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setApproveWthId(wth.id);
+                                  const prefixMap: Record<string, string> = {
+                                    BKASH: 'BKS',
+                                    NAGAD: 'NGD',
+                                    ROCKET: 'RKT',
+                                    UPAY: 'UPY'
+                                  };
+                                  const pfx = prefixMap[String(wth.methodId || '').toUpperCase()];
+                                  setCustomTxHash(
+                                    pfx
+                                      ? `${pfx}-${Date.now().toString(36).toUpperCase()}`
+                                      : `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
+                                  );
+                                }}
+                                className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
+                              >
+                                Approve ({wth.network || wth.methodId || 'Payout'})
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                     );
                   })}
+                  {filteredWithdrawals.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-xs text-slate-500">
+                        No withdrawal requests match the selected status filter.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1062,148 +1645,794 @@ export const AdminFinancials: React.FC = () => {
       )}
 
       {/* 3. PRODUCT ORDERS LEDGER */}
-      {activeTab === 'orders' && (
-        <div className="space-y-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-            <div className="p-4 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
-              <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center space-x-2">
-                <ShoppingBag className="w-4 h-4 text-cyan-400" />
-                <span>Product Orders &amp; Delivery Ledger</span>
-              </h2>
-              <span className="text-xs text-cyan-400 font-bold tabular-nums">
-                {allOrders.length} total order{allOrders.length === 1 ? '' : 's'}
-              </span>
+      {activeTab === 'orders' && (() => {
+        const bdtRate = Math.max(1, Number(settings?.bdtExchangeRate || 120));
+        const q = orderSearch.trim().toLowerCase();
+        const sortedOrders = [...allOrders].sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+        const filteredOrders = sortedOrders.filter((ord) => {
+          if (orderStatusFilter !== 'all' && ord.status !== orderStatusFilter) return false;
+          const effMode = ord.paymentMode === 'delivery_only' ? 'delivery_only' : 'full';
+          if (orderPaymentFilter !== 'all' && effMode !== orderPaymentFilter) return false;
+          if (!q) return true;
+          const buyer = allUsers.find((u) => u.id === ord.userId);
+          const hay = [
+            ord.id,
+            ord.userId,
+            ord.userEmail,
+            buyer?.name,
+            ord.productTitle,
+            ord.shippingInfo?.fullName,
+            ord.shippingInfo?.phone,
+            ord.shippingInfo?.city,
+            ord.shippingInfo?.postalCode,
+            ord.shippingInfo?.address,
+            ord.shippingInfo?.note
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          return hay.includes(q);
+        });
+
+        const totalPaidUsdt = filteredOrders.reduce(
+          (acc, o) => acc + (o.paidAmount !== undefined ? o.paidAmount : o.productPrice),
+          0
+        );
+        const totalDeliveryUsdt = filteredOrders.reduce(
+          (acc, o) => acc + (typeof o.deliveryCharge === 'number' ? o.deliveryCharge : 0),
+          0
+        );
+        const totalCodUsdt = filteredOrders.reduce((acc, o) => acc + (o.dueOnDelivery || 0), 0);
+        const codOrderCount = filteredOrders.filter((o) => o.paymentMode === 'delivery_only').length;
+
+        const pendingOrdersCount = allOrders.filter((o) => o.status === 'processing').length;
+
+        return (
+          <div className="space-y-4">
+            {/* Order Summary Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 tabular-nums">
+                <span className="text-[11px] font-bold text-slate-400 uppercase block">
+                  Matching Orders
+                </span>
+                <span className="text-lg font-black text-white mt-0.5 block">
+                  {filteredOrders.length}{' '}
+                  <span className="text-xs font-medium text-slate-400">/ {allOrders.length}</span>
+                </span>
+                {pendingOrdersCount > 0 && (
+                  <span className="text-[10px] font-bold text-amber-400 block mt-0.5">
+                    {pendingOrdersCount} pending confirmation
+                  </span>
+                )}
+              </div>
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 tabular-nums">
+                <span className="text-[11px] font-bold text-slate-400 uppercase block">
+                  Total Paid Online
+                </span>
+                <span className="text-lg font-black text-emerald-400 mt-0.5 block">
+                  ${totalPaidUsdt.toFixed(2)}{' '}
+                  <span className="text-xs font-bold text-cyan-300">
+                    (৳{Math.round(totalPaidUsdt * bdtRate).toLocaleString()})
+                  </span>
+                </span>
+              </div>
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 tabular-nums">
+                <span className="text-[11px] font-bold text-slate-400 uppercase block">
+                  Delivery Charges Collected
+                </span>
+                <span className="text-lg font-black text-amber-400 mt-0.5 block">
+                  ${totalDeliveryUsdt.toFixed(2)}{' '}
+                  <span className="text-xs font-bold text-slate-300">
+                    (৳{Math.round(totalDeliveryUsdt * bdtRate).toLocaleString()})
+                  </span>
+                </span>
+              </div>
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 tabular-nums">
+                <span className="text-[11px] font-bold text-slate-400 uppercase block">
+                  Cash on Delivery Due ({codOrderCount})
+                </span>
+                <span className="text-lg font-black text-cyan-300 mt-0.5 block">
+                  ${totalCodUsdt.toFixed(2)}{' '}
+                  <span className="text-xs font-bold text-slate-300">
+                    (৳{Math.round(totalCodUsdt * bdtRate).toLocaleString()})
+                  </span>
+                </span>
+              </div>
             </div>
 
-            {allOrders.length === 0 ? (
-              <div className="p-10 text-center text-xs text-slate-400">
-                No product orders have been placed yet.
+            {/* Search & Filter Toolbar */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+              <div className="p-4 border-b border-slate-800 bg-slate-950/60 flex flex-col gap-3">
+                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                  <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center space-x-2">
+                    <ShoppingBag className="w-4 h-4 text-cyan-400" />
+                    <span>Complete Order History &amp; Customer Delivery Details</span>
+                  </h2>
+
+                  <div className="relative w-full lg:w-72">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={orderSearch}
+                      onChange={(e) => setOrderSearch(e.target.value)}
+                      placeholder="Search name, phone, email, city, product, ID..."
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5 text-[11px] font-bold">
+                    {(['all', 'completed', 'processing', 'cancelled'] as const).map((statusOpt) => (
+                      <button
+                        key={statusOpt}
+                        type="button"
+                        onClick={() => setOrderStatusFilter(statusOpt)}
+                        className={`px-2.5 py-1 rounded-md capitalize whitespace-nowrap transition-colors ${
+                          orderStatusFilter === statusOpt
+                            ? 'bg-cyan-500 text-slate-950 font-black'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {statusOpt}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5 text-[11px] font-bold">
+                    {(
+                      [
+                        { id: 'all', label: 'All Payments' },
+                        { id: 'full', label: 'Full Payment' },
+                        { id: 'delivery_only', label: 'Delivery Only (COD)' }
+                      ] as const
+                    ).map((pm) => (
+                      <button
+                        key={pm.id}
+                        type="button"
+                        onClick={() => setOrderPaymentFilter(pm.id)}
+                        className={`px-2.5 py-1 rounded-md whitespace-nowrap transition-colors ${
+                          orderPaymentFilter === pm.id
+                            ? 'bg-amber-500 text-slate-950 font-black'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {pm.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs text-slate-300">
-                  <thead className="bg-slate-950/80 text-[11px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-800">
-                    <tr>
-                      <th className="py-3 px-4">Order ID</th>
-                      <th className="py-3 px-4">Buyer</th>
-                      <th className="py-3 px-4">Product &amp; Payment</th>
-                      <th className="py-3 px-4">Delivery Info</th>
-                      <th className="py-3 px-4">Options &amp; Qty</th>
-                      <th className="py-3 px-4">Paid / COD</th>
-                      <th className="py-3 px-4">Ordered At</th>
-                      <th className="py-3 px-4">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/80">
-                    {allOrders.map((ord) => {
-                      const buyer = allUsers.find((u) => u.id === ord.userId);
-                      const isDeliveryOnly = ord.paymentMode === 'delivery_only';
-                      const paidAmt = ord.paidAmount !== undefined ? ord.paidAmount : ord.productPrice;
-                      const qty = ord.quantity && ord.quantity > 0 ? ord.quantity : 1;
-                      const optEntries = ord.selectedOptions ? Object.entries(ord.selectedOptions) : [];
-                      return (
-                        <tr key={ord.id} className="hover:bg-slate-800/40 transition-colors align-top">
-                          <td className="py-3.5 px-4 font-mono text-[11px] text-cyan-400 font-bold">
-                            {ord.id}
-                          </td>
 
-                          <td className="py-3.5 px-4">
-                            <div className="font-bold text-white">{buyer?.name || 'Member'}</div>
-                            <div className="text-[10px] text-slate-400">{ord.userEmail}</div>
-                            <span className="text-[10px] font-mono text-amber-400 font-bold">
-                              {ord.userId}
-                            </span>
-                          </td>
+              {filteredOrders.length === 0 ? (
+                <div className="p-10 text-center text-xs text-slate-400">
+                  {allOrders.length === 0
+                    ? 'No product orders have been placed yet.'
+                    : 'No product orders match your current search or filter.'}
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-800">
+                  {filteredOrders.map((ord) => {
+                    const buyer = allUsers.find((u) => u.id === ord.userId);
+                    const catalogProduct = products.find((p) => p.id === ord.productId);
+                    const rawImg = ord.productImage || catalogProduct?.image || '';
+                    const orderImageSrc = rawImg ? resolveProductImage(rawImg) : '';
+                    const imgBroken = Boolean(failedOrderImgIds[ord.id]) || !orderImageSrc;
 
-                          <td className="py-3.5 px-4">
-                            <div className="font-bold text-white">{ord.productTitle}</div>
-                            <div className="text-[11px] font-black text-amber-400 tabular-nums mt-0.5">
-                              Subtotal: ${ord.productPrice.toFixed(2)} USDT
+                    const isDeliveryOnly = ord.paymentMode === 'delivery_only';
+                    const qty = ord.quantity && ord.quantity > 0 ? ord.quantity : 1;
+                    const unitPrice = ord.unitPrice ?? Number((ord.productPrice / qty).toFixed(2));
+                    const deliveryFee = typeof ord.deliveryCharge === 'number' ? ord.deliveryCharge : 0;
+                    const deliveryBdt = Math.round(deliveryFee * bdtRate);
+                    const paidAmt = ord.paidAmount !== undefined ? ord.paidAmount : ord.productPrice;
+                    const paidBdt = Math.round(paidAmt * bdtRate);
+                    const subtotalBdt = Math.round(ord.productPrice * bdtRate);
+                    const codDue = ord.dueOnDelivery ?? 0;
+                    const codDueBdt = Math.round(codDue * bdtRate);
+                    const optEntries = ord.selectedOptions ? Object.entries(ord.selectedOptions) : [];
+                    const optionSummary = optEntries.map(([k, v]) => `${k}: ${v}`).join(' · ');
+
+                    const customerName = ord.shippingInfo?.fullName || buyer?.name || 'Member';
+                    const customerPhone = ord.shippingInfo?.phone || buyer?.whatsappNumber || '';
+                    const customerCity = ord.shippingInfo?.city || '';
+                    const customerPostal = ord.shippingInfo?.postalCode || '';
+                    const customerAddress = ord.shippingInfo?.address || '';
+                    const customerNote = ord.shippingInfo?.note || '';
+                    const customerEmail = ord.userEmail || buyer?.email || '';
+                    const accountName = buyer?.name || 'Member';
+                    const productCopyText = `${ord.productTitle}${optionSummary ? ` (${optionSummary})` : ''} ×${qty}`;
+
+                    const paymentSummaryText = isDeliveryOnly
+                      ? 'Delivery Charge Paid Only (Cash on Delivery Pending)'
+                      : deliveryFee > 0
+                      ? 'Full Payment Completed (Product + Delivery Charge Paid)'
+                      : 'Full Payment Completed (Free Delivery / No Charge)';
+
+                    const allCopyText = [
+                      `Order ID: ${ord.id}`,
+                      `Ordered At: ${new Date(ord.createdAt).toLocaleString()}`,
+                      `Product: ${productCopyText}`,
+                      `Payment Mode: ${paymentSummaryText}`,
+                      `Product Price: $${ord.productPrice.toFixed(2)} USDT (৳${subtotalBdt.toLocaleString()})`,
+                      `Delivery Charge: ${deliveryFee > 0 ? `$${deliveryFee.toFixed(2)} USDT (৳${deliveryBdt.toLocaleString()}) Paid` : 'Free / Not Paid ($0.00)'}`,
+                      `Total Paid Now: $${paidAmt.toFixed(2)} USDT (৳${paidBdt.toLocaleString()})`,
+                      `COD Due on Delivery: $${codDue.toFixed(2)} USDT (৳${codDueBdt.toLocaleString()})`,
+                      `Customer Name: ${customerName}`,
+                      `Phone Number: ${customerPhone || 'N/A'}`,
+                      `Email: ${customerEmail || 'N/A'}`,
+                      `Account Name: ${accountName}`,
+                      `User ID: ${ord.userId}`,
+                      customerCity ? `City / District: ${customerCity}` : null,
+                      customerPostal ? `Postal Code: ${customerPostal}` : null,
+                      `Full Address: ${customerAddress || 'N/A'}`,
+                      customerNote ? `Delivery Note: ${customerNote}` : null
+                    ]
+                      .filter(Boolean)
+                      .join('\n');
+
+                    return (
+                      <div key={ord.id} className="p-4 sm:p-5 space-y-4 hover:bg-slate-800/25 transition-colors">
+                        {/* Top Row: Product Photo + Product Summary + Payment Highlight */}
+                        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                          <div className="flex items-start gap-3.5 min-w-0">
+                            <button
+                              type="button"
+                              disabled={imgBroken}
+                              onClick={() =>
+                                !imgBroken &&
+                                setPreviewOrderImage({
+                                  image: orderImageSrc,
+                                  title: ord.productTitle,
+                                  orderId: ord.id
+                                })
+                              }
+                              className="relative w-20 h-20 rounded-xl overflow-hidden bg-slate-950 border border-slate-700 shrink-0 group disabled:cursor-default"
+                              title={imgBroken ? 'Product image unavailable' : 'Click to view full photo'}
+                            >
+                              {!imgBroken ? (
+                                <>
+                                  <img
+                                    src={orderImageSrc}
+                                    alt={ord.productTitle}
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setFailedOrderImgIds((prev) => ({ ...prev, [ord.id]: true }))
+                                    }
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <span className="absolute inset-0 bg-slate-950/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                    <ZoomIn className="w-4 h-4" />
+                                  </span>
+                                </>
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-slate-500">
+                                  <Package className="w-7 h-7" />
+                                </div>
+                              )}
+                            </button>
+
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center flex-wrap gap-2">
+                                <h3 className="text-sm font-black text-white leading-snug">
+                                  {ord.productTitle}
+                                </h3>
+                                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 tabular-nums">
+                                  Qty ×{qty}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded uppercase ${
+                                    ord.status === 'completed'
+                                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                      : ord.status === 'processing'
+                                      ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                                      : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                                  }`}
+                                >
+                                  {ord.status}
+                                </span>
+                              </div>
+
+                              {catalogProduct?.category && (
+                                <div className="text-[11px] text-slate-400">
+                                  Category: <span className="text-slate-200 font-semibold">{catalogProduct.category}</span>
+                                </div>
+                              )}
+
+                              {optEntries.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-cyan-300 font-medium">
+                                  {optEntries.map(([k, v]) => (
+                                    <span key={k}>
+                                      {k}: <strong className="text-white">{v}</strong>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-400 tabular-nums">
+                                <span className="font-mono font-bold text-cyan-400">{ord.id}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{new Date(ord.createdAt).toLocaleString()}</span>
+                              </div>
                             </div>
-                            <div className="text-[10px] text-slate-300 tabular-nums mt-0.5">
-                              <span className={isDeliveryOnly ? 'text-cyan-400 font-bold' : 'text-emerald-400 font-bold'}>
-                                {isDeliveryOnly ? 'Delivery Charge Only' : 'Full Payment'}
+                          </div>
+
+                          <div className="flex md:flex-col items-center md:items-end justify-between md:justify-start gap-2 shrink-0 tabular-nums">
+                            <div className="md:text-right">
+                              <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                                Paid Online
                               </span>
-                              {ord.deliveryCharge !== undefined ? ` · Del: $${ord.deliveryCharge.toFixed(2)}` : ''}
+                              <span className="text-base font-black text-emerald-400">
+                                ${paidAmt.toFixed(2)} USDT
+                              </span>
+                              <span className="text-xs font-bold text-cyan-300 block">
+                                ৳{paidBdt.toLocaleString()} BDT
+                              </span>
                             </div>
-                          </td>
-
-                          <td className="py-3.5 px-4 max-w-[220px]">
-                            {ord.shippingInfo ? (
-                              <div className="space-y-0.5 text-[11px]">
-                                <div className="font-bold text-white">{ord.shippingInfo.fullName}</div>
-                                <div className="text-emerald-400 font-mono text-[10px]">{ord.shippingInfo.phone}</div>
-                                <div className="text-slate-300">
-                                  {ord.shippingInfo.city}
-                                  {ord.shippingInfo.postalCode ? ` - ${ord.shippingInfo.postalCode}` : ''}
-                                </div>
-                                <div className="text-[10px] text-slate-400 break-words">
-                                  {ord.shippingInfo.address}
-                                </div>
-                                {ord.shippingInfo.note && (
-                                  <div className="text-[10px] text-amber-300 italic break-words">
-                                    Note: {ord.shippingInfo.note}
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-[10px] text-slate-500">No shipping info</span>
-                            )}
-                          </td>
-
-                          <td className="py-3.5 px-4 tabular-nums">
-                            <div className="text-white font-bold">Qty: ×{qty}</div>
-                            {optEntries.length > 0 ? (
-                              <div className="text-[10px] text-slate-400 mt-0.5 space-y-0.5">
-                                {optEntries.map(([k, v]) => (
-                                  <div key={k}>
-                                    {k}: <span className="text-slate-200">{v}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <span className="text-[10px] text-slate-500">Standard</span>
-                            )}
-                          </td>
-
-                          <td className="py-3.5 px-4 tabular-nums">
-                            <div className="font-black text-emerald-400">
-                              Paid: ${paidAmt.toFixed(2)}
-                            </div>
-                            {ord.dueOnDelivery && ord.dueOnDelivery > 0 ? (
-                              <div className="text-[10px] text-amber-300 font-bold mt-0.5">
-                                COD: ${ord.dueOnDelivery.toFixed(2)}
-                              </div>
-                            ) : null}
-                          </td>
-
-                          <td className="py-3.5 px-4 text-slate-400 text-[11px]">
-                            {new Date(ord.createdAt).toLocaleString()}
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            <span
-                              className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase ${
-                                ord.status === 'completed'
-                                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                                  : ord.status === 'processing'
-                                  ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                                  : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyOrderField(`${ord.id}-all`, allCopyText, 'Full Order & Customer Details')
+                              }
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center space-x-1.5 border whitespace-nowrap transition-colors ${
+                                copiedOrderKey === `${ord.id}-all`
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-amber-400 border-slate-700'
                               }`}
                             >
-                              {ord.status}
+                              {copiedOrderKey === `${ord.id}-all` ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              <span>{copiedOrderKey === `${ord.id}-all` ? 'Copied All Info' : 'Copy All Info'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Payment & Delivery Charge Detailed Panel */}
+                        <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div
+                              className={`inline-flex items-center gap-2 text-xs font-extrabold ${
+                                isDeliveryOnly ? 'text-cyan-300' : 'text-emerald-400'
+                              }`}
+                            >
+                              {isDeliveryOnly ? (
+                                <Truck className="w-4 h-4 shrink-0" />
+                              ) : (
+                                <CheckCircle className="w-4 h-4 shrink-0" />
+                              )}
+                              <span>{paymentSummaryText}</span>
+                            </div>
+
+                            <span
+                              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-md border tabular-nums ${
+                                deliveryFee > 0
+                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  : 'bg-slate-800 text-slate-300 border-slate-700'
+                              }`}
+                            >
+                              {deliveryFee > 0
+                                ? `Delivery Charge Paid: $${deliveryFee.toFixed(2)} (৳${deliveryBdt.toLocaleString()})`
+                                : 'Delivery Charge: Not Paid / Free ($0.00)'}
                             </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-800/80 text-xs tabular-nums">
+                            <div>
+                              <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                                Product Price
+                              </span>
+                              <span className="font-bold text-white block">
+                                ${ord.productPrice.toFixed(2)} USDT
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {qty > 1 ? `(${qty} × $${unitPrice.toFixed(2)}) · ` : ''}৳{subtotalBdt.toLocaleString()}
+                              </span>
+                            </div>
+
+                            <div>
+                              <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                                Delivery Charge
+                              </span>
+                              <span
+                                className={`font-bold block ${
+                                  deliveryFee > 0 ? 'text-emerald-400' : 'text-slate-300'
+                                }`}
+                              >
+                                {deliveryFee > 0 ? `$${deliveryFee.toFixed(2)} Paid` : '$0.00 (Free)'}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {deliveryFee > 0 ? `৳${deliveryBdt.toLocaleString()} BDT` : 'No delivery fee'}
+                              </span>
+                            </div>
+
+                            <div>
+                              <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                                Total Paid Now
+                              </span>
+                              <span className="font-black text-amber-400 block">
+                                ${paidAmt.toFixed(2)} USDT
+                              </span>
+                              <span className="text-[10px] text-cyan-300 font-semibold">
+                                ৳{paidBdt.toLocaleString()} BDT
+                              </span>
+                            </div>
+
+                            <div>
+                              <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                                Due on Delivery (COD)
+                              </span>
+                              <span
+                                className={`font-black block ${
+                                  codDue > 0 ? 'text-cyan-300' : 'text-emerald-400'
+                                }`}
+                              >
+                                {codDue > 0 ? `$${codDue.toFixed(2)} USDT` : '$0.00 (Paid)'}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {codDue > 0 ? `৳${codDueBdt.toLocaleString()} Collect on Delivery` : 'Fully settled'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Complete Customer Information — Individual 1-Tap Copy Grid */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                          {/* Recipient / Customer Name */}
+                          <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center space-x-1">
+                                <UserIcon className="w-3 h-3 text-amber-400" />
+                                <span>Customer Name</span>
+                              </span>
+                              <span className="text-xs font-bold text-white block truncate select-all">
+                                {customerName}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyOrderField(`${ord.id}-name`, customerName, 'Customer Name')
+                              }
+                              className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center space-x-1 border transition-colors ${
+                                copiedOrderKey === `${ord.id}-name`
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                              }`}
+                            >
+                              {copiedOrderKey === `${ord.id}-name` ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedOrderKey === `${ord.id}-name` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+
+                          {/* Phone Number */}
+                          <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center space-x-1">
+                                <Phone className="w-3 h-3 text-emerald-400" />
+                                <span>Phone Number</span>
+                              </span>
+                              <span className="text-xs font-mono font-bold text-emerald-400 block truncate select-all">
+                                {customerPhone || 'Not provided'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!customerPhone}
+                              onClick={() =>
+                                handleCopyOrderField(`${ord.id}-phone`, customerPhone, 'Phone Number')
+                              }
+                              className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center space-x-1 border transition-colors disabled:opacity-40 ${
+                                copiedOrderKey === `${ord.id}-phone`
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                              }`}
+                            >
+                              {copiedOrderKey === `${ord.id}-phone` ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedOrderKey === `${ord.id}-phone` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+
+                          {/* City / District */}
+                          <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                                City / District
+                              </span>
+                              <span className="text-xs font-semibold text-slate-200 block truncate select-all">
+                                {customerCity || 'Not provided'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!customerCity}
+                              onClick={() =>
+                                handleCopyOrderField(`${ord.id}-city`, customerCity, 'City / District')
+                              }
+                              className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center space-x-1 border transition-colors disabled:opacity-40 ${
+                                copiedOrderKey === `${ord.id}-city`
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                              }`}
+                            >
+                              {copiedOrderKey === `${ord.id}-city` ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedOrderKey === `${ord.id}-city` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+
+                          {/* Postal Code (when provided) */}
+                          {customerPostal && (
+                            <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                                  Postal Code
+                                </span>
+                                <span className="text-xs font-mono font-bold text-slate-200 block truncate select-all">
+                                  {customerPostal}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyOrderField(`${ord.id}-postal`, customerPostal, 'Postal Code')
+                                }
+                                className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center space-x-1 border transition-colors ${
+                                  copiedOrderKey === `${ord.id}-postal`
+                                    ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                                }`}
+                              >
+                                {copiedOrderKey === `${ord.id}-postal` ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                <span>{copiedOrderKey === `${ord.id}-postal` ? 'Copied' : 'Copy'}</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Account Email */}
+                          <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center space-x-1">
+                                <Mail className="w-3 h-3 text-cyan-400" />
+                                <span>Customer Email</span>
+                              </span>
+                              <span className="text-xs text-slate-200 block truncate select-all">
+                                {customerEmail || 'Not provided'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!customerEmail}
+                              onClick={() =>
+                                handleCopyOrderField(`${ord.id}-email`, customerEmail, 'Customer Email')
+                              }
+                              className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center space-x-1 border transition-colors disabled:opacity-40 ${
+                                copiedOrderKey === `${ord.id}-email`
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                              }`}
+                            >
+                              {copiedOrderKey === `${ord.id}-email` ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedOrderKey === `${ord.id}-email` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+
+                          {/* Account & User ID */}
+                          <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                                Account ({accountName})
+                              </span>
+                              <span className="text-xs font-mono font-bold text-amber-400 block truncate select-all">
+                                {ord.userId}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyOrderField(`${ord.id}-uid`, ord.userId, 'User ID')}
+                              className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center space-x-1 border transition-colors ${
+                                copiedOrderKey === `${ord.id}-uid`
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                              }`}
+                            >
+                              {copiedOrderKey === `${ord.id}-uid` ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedOrderKey === `${ord.id}-uid` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+
+                          {/* Order ID */}
+                          <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                                Order ID
+                              </span>
+                              <span className="text-xs font-mono font-bold text-cyan-400 block truncate select-all">
+                                {ord.id}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyOrderField(`${ord.id}-id`, ord.id, 'Order ID')}
+                              className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center space-x-1 border transition-colors ${
+                                copiedOrderKey === `${ord.id}-id`
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                              }`}
+                            >
+                              {copiedOrderKey === `${ord.id}-id` ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedOrderKey === `${ord.id}-id` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+
+                          {/* Ordered Product & Options */}
+                          <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center space-x-1">
+                                <Package className="w-3 h-3 text-amber-400" />
+                                <span>Ordered Item</span>
+                              </span>
+                              <span className="text-xs font-semibold text-white block truncate select-all">
+                                {productCopyText}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyOrderField(`${ord.id}-prod`, productCopyText, 'Ordered Product')
+                              }
+                              className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center space-x-1 border transition-colors ${
+                                copiedOrderKey === `${ord.id}-prod`
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                              }`}
+                            >
+                              {copiedOrderKey === `${ord.id}-prod` ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedOrderKey === `${ord.id}-prod` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+
+                          {/* Full Delivery Address */}
+                          <div className="sm:col-span-2 lg:col-span-3 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center space-x-1">
+                                <MapPin className="w-3 h-3 text-cyan-400" />
+                                <span>Full Delivery Address</span>
+                              </span>
+                              <span className="text-xs text-slate-200 break-words leading-snug select-all block mt-0.5">
+                                {customerAddress || 'No shipping address provided'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!customerAddress}
+                              onClick={() =>
+                                handleCopyOrderField(`${ord.id}-addr`, customerAddress, 'Delivery Address')
+                              }
+                              className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center space-x-1 border transition-colors disabled:opacity-40 ${
+                                copiedOrderKey === `${ord.id}-addr`
+                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                              }`}
+                            >
+                              {copiedOrderKey === `${ord.id}-addr` ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedOrderKey === `${ord.id}-addr` ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+
+                          {/* Delivery Note (if provided) */}
+                          {customerNote && (
+                            <div className="sm:col-span-2 lg:col-span-3 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center space-x-1">
+                                  <FileText className="w-3 h-3 text-amber-300" />
+                                  <span>Customer Delivery Note</span>
+                                </span>
+                                <span className="text-xs text-amber-300 break-words leading-snug select-all block mt-0.5">
+                                  {customerNote}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyOrderField(`${ord.id}-note`, customerNote, 'Delivery Note')
+                                }
+                                className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-bold inline-flex items-center space-x-1 border transition-colors ${
+                                  copiedOrderKey === `${ord.id}-note`
+                                    ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                                }`}
+                              >
+                                {copiedOrderKey === `${ord.id}-note` ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                <span>{copiedOrderKey === `${ord.id}-note` ? 'Copied' : 'Copy'}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Admin Order Resolution Actions */}
+                        {ord.status !== 'cancelled' && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-800/90">
+                            <span className="text-[11px] text-slate-400">
+                              {ord.status === 'processing'
+                                ? 'Pending Admin Confirmation — mark Success or Cancel & Refund buyer balance.'
+                                : 'Order marked Success — Admin can cancel & refund to buyer wallet if required.'}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={processingOrderId === ord.id}
+                                onClick={() => handleAdminOrderAction(ord.id, 'cancel')}
+                                className="px-3.5 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 font-bold text-xs border border-rose-500/30 inline-flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>{processingOrderId === ord.id ? 'Working...' : 'Cancel & Refund'}</span>
+                              </button>
+                              {ord.status === 'processing' && (
+                                <button
+                                  type="button"
+                                  disabled={processingOrderId === ord.id}
+                                  onClick={() => handleAdminOrderAction(ord.id, 'complete')}
+                                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-md inline-flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+                                >
+                                  <CheckCircle className="w-3.5 h-3.5" />
+                                  <span>{processingOrderId === ord.id ? 'Saving...' : 'Mark Success'}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 4. SETTINGS & RULES CONFIGURATION */}
       {activeTab === 'settings' && (
@@ -1243,7 +2472,7 @@ export const AdminFinancials: React.FC = () => {
             </div>
 
             {/* Thresholds */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
               <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-400 block">
                   Minimum Deposit (USDT)
@@ -1289,56 +2518,30 @@ export const AdminFinancials: React.FC = () => {
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500"
                 />
               </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-400 block">
-                  Referral Commission (%)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="50"
-                  step="0.5"
-                  required
-                  value={referralPercent}
-                  onChange={(e) => setReferralPercent(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-purple-400 font-bold focus:outline-none focus:border-amber-500"
-                />
-              </div>
             </div>
 
-            {/* BDT Conversion Rate, Referral Bonus & Product Delivery Charge */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-800">
+            {/* BDT Conversion Rate & Product Delivery Charge */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-800">
               <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-400 block">
-                  USDT to BDT Rate (৳ BDT per 1 USDT)
+                  Dollar to BDT Exchange Rate (৳ BDT per $1 USDT)
                 </label>
                 <input
                   type="number"
                   min="1"
                   max="10000"
-                  step="0.5"
+                  step="0.01"
                   required
                   value={bdtExchangeRate}
                   onChange={(e) => setBdtExchangeRate(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-emerald-400 font-bold focus:outline-none focus:border-amber-500"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-emerald-400 font-bold tabular-nums focus:outline-none focus:border-amber-500"
                 />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-400 block">
-                  First-Task Referral Bonus (%)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  step="1"
-                  required
-                  value={firstTaskBonusPercent}
-                  onChange={(e) => setFirstTaskBonusPercent(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500"
-                />
+                <p className="text-[10px] text-emerald-400/90 font-semibold tabular-nums">
+                  {(() => {
+                    const previewRate = Math.max(1, parseFloat(bdtExchangeRate) || 120);
+                    return `Live: $1 = ৳${previewRate} · $10 = ৳${(10 * previewRate).toLocaleString()} BDT · $100 = ৳${(100 * previewRate).toLocaleString()} BDT`;
+                  })()}
+                </p>
               </div>
 
               <div className="space-y-1">
@@ -1936,17 +3139,25 @@ export const AdminFinancials: React.FC = () => {
       {approveWthId && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <h3 className="text-sm font-black text-emerald-400">
-              Approve &amp; Release {selectedApproveWithdrawal?.network || 'USDT'} Payout
-            </h3>
+            <div className="flex items-center space-x-2.5">
+              {selectedApproveWithdrawal && (
+                <DepositMarketLogo
+                  network={selectedApproveWithdrawal.methodId || selectedApproveWithdrawal.network}
+                  className="w-8 h-8 rounded-lg shrink-0"
+                />
+              )}
+              <h3 className="text-sm font-black text-emerald-400">
+                Approve &amp; Release {selectedApproveWithdrawal?.network || 'USDT'} Payout
+              </h3>
+            </div>
             <p className="text-xs text-slate-300">
               Enter the payout transaction reference (TrxID) after releasing funds to the recipient&apos;s account.
             </p>
             {selectedApproveWithdrawal && (
               <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-1.5">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-slate-400">
-                    Recipient ({selectedApproveWithdrawal.network})
+                  <span className="font-bold text-slate-400 flex items-center space-x-1.5">
+                    <span>Recipient ({selectedApproveWithdrawal.network})</span>
                   </span>
                   <span className="font-bold text-emerald-400 tabular-nums">
                     Net:{' '}
@@ -2042,6 +3253,45 @@ export const AdminFinancials: React.FC = () => {
               >
                 Confirm & Refund User
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* PRODUCT PHOTO ZOOM LIGHTBOX MODAL */}
+      {previewOrderImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewOrderImage(null)}
+        >
+          <div
+            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">
+                  {previewOrderImage.title}
+                </div>
+                <div className="text-[10px] font-mono text-cyan-400">
+                  Order: {previewOrderImage.orderId}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewOrderImage(null)}
+                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center shrink-0"
+                aria-label="Close image preview"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-slate-950 p-3 flex items-center justify-center">
+              <img
+                src={previewOrderImage.image}
+                alt={previewOrderImage.title}
+                referrerPolicy="no-referrer"
+                className="max-h-[70vh] w-auto rounded-xl object-contain"
+              />
             </div>
           </div>
         </div>

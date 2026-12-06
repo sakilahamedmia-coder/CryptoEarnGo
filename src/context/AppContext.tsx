@@ -92,8 +92,14 @@ interface AppContextType {
   setAdminToken: (token: string | null) => void;
   viewMode: 'mobile' | 'admin' | 'split';
   setViewMode: (mode: 'mobile' | 'admin' | 'split') => void;
-  activeMobileTab: 'home' | 'products' | 'referrals' | 'wallet' | 'profile';
-  setActiveMobileTab: (tab: 'home' | 'products' | 'referrals' | 'wallet' | 'profile') => void;
+  activeMobileTab: 'home' | 'products' | 'wallet' | 'profile';
+  setActiveMobileTab: (tab: 'home' | 'products' | 'wallet' | 'profile') => void;
+  walletFocusTab: 'deposit' | 'withdraw' | 'agent' | null;
+  setWalletFocusTab: (tab: 'deposit' | 'withdraw' | 'agent' | null) => void;
+  openWalletWithdraw: () => void;
+  focusedProductId: string | null;
+  setFocusedProductId: (id: string | null) => void;
+  openProductInCatalog: (productId: string) => void;
   isProfileAdminOpen: boolean;
   setIsProfileAdminOpen: (val: boolean) => void;
   openProfileAdminPanel: () => void;
@@ -114,6 +120,7 @@ interface AppContextType {
   products: Product[];
   productComments: ProductComment[];
   userOrders: Order[];
+  sellerOrders: Order[];
   userDeposits: DepositRequest[];
   userWithdrawals: WithdrawalRequest[];
   userTransactions: Transaction[];
@@ -187,6 +194,18 @@ interface AppContextType {
     rating?: number
   ) => Promise<{ success: boolean; error?: string; comment?: ProductComment }>;
   deleteProductComment: (commentId: string) => Promise<boolean>;
+  fetchSellerOrders: () => Promise<void>;
+  saveSellerProduct: (
+    product: Omit<Partial<Product>, 'deliveryCharge' | 'originalPrice'> & {
+      deliveryCharge?: number | null;
+      originalPrice?: number | null;
+    }
+  ) => Promise<{ success: boolean; error?: string; product?: Product }>;
+  deleteSellerProduct: (id: string) => Promise<boolean>;
+  resolveSellerOrder: (
+    orderId: string,
+    action: 'complete' | 'cancel'
+  ) => Promise<{ success: boolean; error?: string }>;
   submitDeposit: (amount: number, txHash: string, network?: string) => Promise<{ success: boolean; error?: string }>;
   submitWithdrawal: (amount: number, toAddress: string, methodId?: string) => Promise<{ success: boolean; error?: string }>;
   claimReward: (taskId: string) => Promise<{ success: boolean; error?: string; reward?: number }>;
@@ -228,6 +247,7 @@ interface AppContextType {
   rejectDeposit: (id: string, reason: string) => Promise<void>;
   approveWithdrawal: (id: string, txHash?: string, notes?: string) => Promise<void>;
   rejectWithdrawal: (id: string, reason: string) => Promise<void>;
+  resolveAdminOrder: (orderId: string, action: 'complete' | 'cancel', reason?: string) => Promise<boolean>;
   saveProduct: (
     product: Omit<Partial<Product>, 'deliveryCharge' | 'originalPrice'> & {
       deliveryCharge?: number | null;
@@ -260,7 +280,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [isProfileAdminOpen, setIsProfileAdminOpen] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'mobile' | 'admin' | 'split'>('mobile');
-  const [activeMobileTab, setActiveMobileTab] = useState<'home' | 'products' | 'referrals' | 'wallet' | 'profile'>(() => {
+  const [activeMobileTab, setActiveMobileTab] = useState<'home' | 'products' | 'wallet' | 'profile'>(() => {
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
       return 'profile';
     }
@@ -278,26 +298,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
-  const [referralLandingCode, setReferralLandingCode] = useState<string | null>(() => {
-    if (
-      typeof window !== 'undefined' &&
-      !isCapacitorNative() &&
-      !window.location.pathname.startsWith('/admin')
-    ) {
-      return extractReferralCodeFromLocation();
-    }
-    return null;
-  });
-  const [pendingReferralCode, setPendingReferralCode] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') {
-      const urlRef = extractReferralCodeFromLocation();
-      if (urlRef) {
-        return urlRef;
-      }
-      return localStorage.getItem('ceg_pending_ref');
-    }
-    return null;
-  });
+  const [focusedProductId, setFocusedProductId] = useState<string | null>(null);
+  const [walletFocusTab, setWalletFocusTab] = useState<'deposit' | 'withdraw' | 'agent' | null>(null);
+  const [referralLandingCode, setReferralLandingCode] = useState<string | null>(null);
+  const [pendingReferralCode, setPendingReferralCode] = useState<string | null>(null);
+
+  const openProductInCatalog = useCallback((productId: string) => {
+    setFocusedProductId(productId);
+    setActiveMobileTab('products');
+  }, []);
+
+  const openWalletWithdraw = useCallback(() => {
+    setWalletFocusTab('withdraw');
+    setActiveMobileTab('wallet');
+  }, []);
 
   // App Data states
   const [settings, setSettings] = useState<SystemSettings | null>(null);
@@ -306,6 +320,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [products, setProducts] = useState<Product[]>([]);
   const [productComments, setProductComments] = useState<ProductComment[]>([]);
   const [userOrders, setUserOrders] = useState<Order[]>([]);
+  const [sellerOrders, setSellerOrders] = useState<Order[]>([]);
   const [userDeposits, setUserDeposits] = useState<DepositRequest[]>([]);
   const [userWithdrawals, setUserWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [userTransactions, setUserTransactions] = useState<Transaction[]>([]);
@@ -351,7 +366,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fetch Public Settings & Content
   const fetchPublicData = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/settings/public');
+      const res = await apiFetch('/api/settings/public', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data.publicAppUrl) {
@@ -369,7 +384,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fetch Public Activity Feed (Real approved deposits & withdrawals)
   const fetchPublicFeed = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/activity/public-feed');
+      const res = await apiFetch('/api/activity/public-feed', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setPublicFeed(data.feed || []);
@@ -382,7 +397,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fetch Products
   const fetchProducts = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/products');
+      const res = await apiFetch('/api/products', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setProducts(data.products || []);
@@ -398,7 +413,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const url = productId
         ? `/api/products/${encodeURIComponent(productId)}/comments`
         : '/api/products/comments';
-      const res = await apiFetch(url);
+      const res = await apiFetch(url, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         const incoming: ProductComment[] = Array.isArray(data.comments) ? data.comments : [];
@@ -420,11 +435,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const fetchUserData = useCallback(async (userId: string) => {
     if (!userId) return;
     try {
-      const res = await apiFetch(`/api/user/${userId}/full-data`);
+      const res = await apiFetch(`/api/user/${userId}/full-data`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data.user) setCurrentUser(data.user);
         if (data.orders) setUserOrders(data.orders);
+        if (Array.isArray(data.sellerOrders)) {
+          setSellerOrders(data.sellerOrders);
+        } else if (!data.user?.isVerified) {
+          setSellerOrders([]);
+        }
         if (data.deposits) setUserDeposits(data.deposits);
         if (data.withdrawals) setUserWithdrawals(data.withdrawals);
         if (data.transactions) setUserTransactions(data.transactions);
@@ -480,7 +500,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fetch Demo Users (for Mobile profile test account switch)
   const fetchDemoUsers = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/auth/demo-users');
+      const res = await apiFetch('/api/auth/demo-users', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setDemoUsers(data.users || []);
@@ -493,7 +513,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fetch Admin-Verified Active Agents (for Wallet -> Agent tab)
   const fetchVerifiedAgents = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/agents/verified');
+      const res = await apiFetch('/api/agents/verified', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setVerifiedAgents(data.agents || []);
@@ -516,13 +536,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
       try {
         const [statsRes, usersRes, depRes, wthRes, ordersRes, logsRes, notifRes] = await Promise.all([
-          apiFetch('/api/admin/stats', { headers }),
-          apiFetch('/api/admin/users', { headers }),
-          apiFetch('/api/admin/deposits', { headers }),
-          apiFetch('/api/admin/withdrawals', { headers }),
-          apiFetch('/api/admin/orders', { headers }),
-          apiFetch('/api/admin/audit-logs', { headers }),
-          apiFetch('/api/admin/notifications', { headers })
+          apiFetch('/api/admin/stats', { headers, cache: 'no-store' }),
+          apiFetch('/api/admin/users', { headers, cache: 'no-store' }),
+          apiFetch('/api/admin/deposits', { headers, cache: 'no-store' }),
+          apiFetch('/api/admin/withdrawals', { headers, cache: 'no-store' }),
+          apiFetch('/api/admin/orders', { headers, cache: 'no-store' }),
+          apiFetch('/api/admin/audit-logs', { headers, cache: 'no-store' }),
+          apiFetch('/api/admin/notifications', { headers, cache: 'no-store' })
         ]);
 
         if (statsRes.status === 401 || statsRes.status === 403) {
@@ -569,24 +589,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [fetchPublicData, fetchProducts, fetchProductComments, fetchPublicFeed, fetchDemoUsers, fetchVerifiedAgents, fetchUserData, currentUser?.id, isAdmin, adminToken, fetchAdminData]);
 
-  // Initial Load: check demo user, capture ?ref= invite link, & validate admin token
+  // Initial Load: check demo user & validate admin token
   useEffect(() => {
     const init = async () => {
       const isAdminPath = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
-
-      // Capture ?ref=CODE or /invite/CODE /r/CODE invitation links immediately
-      if (!isAdminPath && typeof window !== 'undefined') {
-        const cleanRef = extractReferralCodeFromLocation();
-        if (cleanRef) {
-          setPendingReferralCode(cleanRef);
-          localStorage.setItem('ceg_pending_ref', cleanRef);
-          if (isCapacitorNative()) {
-            setIsAuthModalOpen(true);
-          } else {
-            setReferralLandingCode(cleanRef);
-          }
-        }
-      }
 
       // Register Web Push Service Worker on web origins only (not inside Capacitor native WebView)
       if (!isCapacitorNative() && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
@@ -685,6 +691,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsProfileAdminOpen(false);
       setIsAdmin(false);
       setAdminToken(null);
+      setSellerOrders([]);
       setAdminStats(null);
       setAllUsers([]);
       setAllDeposits([]);
@@ -783,7 +790,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'user_verified_changed': {
           if (activeUser && activeUser.id === payload.userId) {
-            setCurrentUser(prev => prev ? { ...prev, isVerified: payload.isVerified } : null);
+            setCurrentUser(prev => {
+              if (payload.user) return { ...prev, ...payload.user };
+              return prev ? { ...prev, isVerified: payload.isVerified } : null;
+            });
+            fetchUserDataRef.current(activeUser.id);
             if (payload.isVerified) {
               notify('Congratulations! Your profile is now verified with a Verification Badge.', 'success');
             } else {
@@ -792,7 +803,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           if (activeAdmin) {
             setAllUsers(prev =>
-              prev.map(u => (u.id === payload.userId ? { ...u, isVerified: payload.isVerified } : u))
+              prev.map(u =>
+                u.id === payload.userId
+                  ? payload.user
+                    ? { ...u, ...payload.user }
+                    : { ...u, isVerified: payload.isVerified }
+                  : u
+              )
             );
             fetchAdminDataRef.current();
           }
@@ -826,7 +843,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 : null
             );
             notify(
-              'Congratulations! You exceeded $2,000 in completed volume and unlocked the Colorful V-Badge beside your name.',
+              'Congratulations! You completed $200+ in deposits and unlocked the Colorful V-Badge beside your name.',
               'success'
             );
           }
@@ -840,6 +857,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         case 'user_updated': {
           if (activeUser && activeUser.id === payload.id) {
             setCurrentUser(payload);
+            fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin && payload?.id) {
             setAllUsers(prev => prev.map(u => (u.id === payload.id ? payload : u)));
@@ -866,8 +884,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   }
                 : prev
             );
+            const depAmt = Number(deposit.amount || 0);
+            const bdtLabel = deposit.amountBdt ? ` (৳${Number(deposit.amountBdt).toLocaleString()} BDT)` : '';
             notify(
-              `New Deposit: +$${Number(deposit.amount || 0).toFixed(2)} USDT submitted by ${deposit.userName || deposit.userId}`,
+              `New Deposit: +$${depAmt.toFixed(2)} USDT${bdtLabel} via ${deposit.network || 'USDT'} by ${deposit.userName || deposit.userId}`,
               'info'
             );
             fetchAdminDataRef.current();
@@ -875,13 +895,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (activeUser && deposit?.userId === activeUser.id) {
             fetchUserDataRef.current(activeUser.id);
           }
+          fetchPublicFeedRef.current();
           break;
         }
         case 'deposit_updated': {
           const { deposit, user } = payload || {};
           if (activeUser && deposit && activeUser.id === deposit.userId) {
             if (deposit.status === 'approved') {
-              notify(`Deposit Approved! +$${deposit.amount} USDT credited to your balance.`, 'success');
+              const bdtPart = deposit.amountBdt ? ` (৳${Number(deposit.amountBdt).toLocaleString()} BDT)` : '';
+              notify(`Deposit Approved! +$${deposit.amount} USDT${bdtPart} credited to your balance.`, 'success');
             } else {
               notify(`Deposit Rejected: ${deposit.notes || 'Verification failed'}`, 'error');
             }
@@ -933,6 +955,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             );
             fetchAdminDataRef.current();
           }
+          fetchPublicFeedRef.current();
           break;
         }
         case 'withdrawal_updated': {
@@ -963,8 +986,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           break;
         }
         case 'product_updated': {
+          const action = payload?.action;
+          const incomingProduct: Product | undefined = payload?.product;
+          const deletedId: string | undefined = payload?.productId;
+          if (action === 'add' && incomingProduct?.id) {
+            setProducts((prev) => {
+              if (prev.some((p) => p.id === incomingProduct.id)) {
+                return prev.map((p) => (p.id === incomingProduct.id ? incomingProduct : p));
+              }
+              return [incomingProduct, ...prev];
+            });
+          } else if (action === 'update' && incomingProduct?.id) {
+            setProducts((prev) => {
+              const exists = prev.some((p) => p.id === incomingProduct.id);
+              return exists
+                ? prev.map((p) => (p.id === incomingProduct.id ? incomingProduct : p))
+                : [incomingProduct, ...prev];
+            });
+          } else if (action === 'delete' && deletedId) {
+            setProducts((prev) => prev.filter((p) => p.id !== deletedId));
+          }
           fetchProductsRef.current();
           notify('Catalog updated in real time.', 'info');
+          break;
+        }
+        case 'task_updated': {
+          const updatedTask: RewardTask | undefined = payload;
+          if (updatedTask?.id) {
+            setUserTasks((prev) => {
+              const exists = prev.some((t) => t.id === updatedTask.id);
+              return exists
+                ? prev.map((t) => (t.id === updatedTask.id ? updatedTask : t))
+                : [updatedTask, ...prev];
+            });
+          }
           break;
         }
         case 'product_comment_added': {
@@ -985,7 +1040,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           break;
         }
         case 'settings_updated': {
-          setSettings(payload);
+          setSettings((prev) => {
+            if (
+              payload?.forceUpdate &&
+              (payload.appVersion !== prev?.appVersion || !prev?.forceUpdate)
+            ) {
+              setIsUpdateModalOpen(true);
+            }
+            return payload;
+          });
+          fetchPublicFeedRef.current();
           notify('App system settings updated in real time.', 'info');
           break;
         }
@@ -1090,19 +1154,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         case 'order_created': {
           const newOrder: Order | undefined = payload?.order;
           const buyer: User | undefined = payload?.user;
-          if (activeAdmin && newOrder?.id) {
+          if (activeAdmin && newOrder?.id && !newOrder.sellerId) {
             setAllOrders(prev => {
               if (prev.some(o => o.id === newOrder.id)) return prev;
               return [newOrder, ...prev];
             });
+            setAdminStats(prev => {
+              if (!prev) return prev;
+              const paidAmt = Number(newOrder.paidAmount ?? newOrder.productPrice ?? 0);
+              return {
+                ...prev,
+                totalOrdersCount: (prev.totalOrdersCount || 0) + 1,
+                pendingOrdersCount:
+                  newOrder.status === 'processing'
+                    ? (prev.pendingOrdersCount || 0) + 1
+                    : prev.pendingOrdersCount || 0,
+                pendingOrdersAmount:
+                  newOrder.status === 'processing'
+                    ? Number(((prev.pendingOrdersAmount || 0) + paidAmt).toFixed(2))
+                    : prev.pendingOrdersAmount || 0
+              };
+            });
             if (buyer?.id) {
               setAllUsers(prev => prev.map(u => (u.id === buyer.id ? buyer : u)));
             }
+            const paidAmt = Number(newOrder.paidAmount ?? newOrder.productPrice ?? 0);
             notify(
-              `New Order: ${newOrder.productTitle} ($${Number(newOrder.productPrice || 0).toFixed(2)} USDT)`,
+              `New Order: ${newOrder.productTitle} ($${paidAmt.toFixed(2)} USDT)`,
               'info'
             );
             fetchAdminDataRef.current();
+          }
+          if (activeUser && newOrder?.sellerId && activeUser.id === newOrder.sellerId && activeUser.isVerified) {
+            setSellerOrders(prev => {
+              if (prev.some(o => o.id === newOrder.id)) return prev;
+              return [newOrder, ...prev];
+            });
+            notify(
+              `New Order Received: ${newOrder.productTitle} ($${Number(newOrder.paidAmount ?? newOrder.productPrice).toFixed(2)} USDT held)`,
+              'info'
+            );
+            fetchUserDataRef.current(activeUser.id);
           }
           fetchProductsRef.current();
           if (activeUser && (!buyer || buyer.id === activeUser.id || activeUser.id === buyer.referredBy)) {
@@ -1112,11 +1204,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'order_updated': {
           const updatedOrder: Order | undefined = payload?.order;
-          if (activeAdmin && updatedOrder?.id) {
+          const updatedBuyer: User | undefined = payload?.buyer;
+          const targetBuyerId: string | undefined = payload?.buyerId || updatedOrder?.userId;
+          const orderAction: 'complete' | 'cancel' | undefined = payload?.action;
+          if (activeAdmin && updatedOrder?.id && !updatedOrder.sellerId) {
             setAllOrders(prev => prev.map(o => (o.id === updatedOrder.id ? updatedOrder : o)));
+            if (updatedBuyer?.id) {
+              setAllUsers(prev => prev.map(u => (u.id === updatedBuyer.id ? updatedBuyer : u)));
+            }
             fetchAdminDataRef.current();
           }
-          if (activeUser) fetchUserDataRef.current(activeUser.id);
+          if (activeUser && updatedOrder) {
+            if (activeUser.id === targetBuyerId) {
+              if (orderAction === 'complete') {
+                notify(
+                  `Order #${updatedOrder.id} ("${updatedOrder.productTitle}") marked successful by Admin!`,
+                  'success'
+                );
+              } else if (orderAction === 'cancel') {
+                const refunded = Number(updatedOrder.paidAmount ?? updatedOrder.productPrice ?? 0);
+                notify(
+                  `Order #${updatedOrder.id} cancelled by Admin. $${refunded.toFixed(2)} USDT refunded to your wallet.`,
+                  'warning'
+                );
+              }
+              if (updatedBuyer?.id === activeUser.id) {
+                setCurrentUser(updatedBuyer);
+              }
+            }
+            fetchUserDataRef.current(activeUser.id);
+          }
+          fetchProductsRef.current();
+          break;
+        }
+        case 'seller_order_updated': {
+          const { action, order, seller, buyer, buyerId } = payload || {};
+          if (activeUser && order) {
+            if (activeUser.id === order.sellerId) {
+              setSellerOrders(prev => prev.map(o => (o.id === order.id ? order : o)));
+              if (seller) setCurrentUser(seller);
+              fetchUserDataRef.current(activeUser.id);
+            }
+            if (activeUser.id === (buyerId || order.userId)) {
+              if (action === 'complete') {
+                notify(
+                  `Order #${order.id} ("${order.productTitle}") marked successful by seller!`,
+                  'success'
+                );
+              } else if (action === 'cancel') {
+                notify(
+                  `Order #${order.id} cancelled by seller. $${Number(order.paidAmount ?? order.productPrice).toFixed(2)} USDT refunded to your wallet.`,
+                  'warning'
+                );
+              }
+              if (buyer) setCurrentUser(buyer);
+              fetchUserDataRef.current(activeUser.id);
+            }
+          }
+          fetchProductsRef.current();
           break;
         }
         case 'audit_log': {
@@ -1201,6 +1346,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'withdrawal_submitted',
       'withdrawal_updated',
       'product_updated',
+      'task_updated',
       'product_comment_added',
       'product_comment_deleted',
       'settings_updated',
@@ -1212,6 +1358,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'referral_bound',
       'order_created',
       'order_updated',
+      'seller_order_updated',
       'audit_log',
       'notification_logged',
       'push_notification'
@@ -1340,8 +1487,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Periodic polling fallback for resilience (faster 4s refresh when Admin Panel is active)
   useEffect(() => {
-    const intervalMs = isAdmin && adminToken ? 4000 : 12000;
+    const intervalMs = isAdmin && adminToken ? 4000 : 10000;
     const timer = setInterval(() => {
+      fetchPublicFeed();
       if (currentUser?.id) {
         fetchUserData(currentUser.id);
       }
@@ -1350,7 +1498,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }, intervalMs);
     return () => clearInterval(timer);
-  }, [currentUser?.id, isAdmin, adminToken, fetchUserData, fetchAdminData]);
+  }, [currentUser?.id, isAdmin, adminToken, fetchUserData, fetchAdminData, fetchPublicFeed]);
 
   // Auth Operations
   const loginUser = async (email: string, password?: string): Promise<{ success: boolean; error?: string }> => {
@@ -1543,13 +1691,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     referralCode?: string;
   }): Promise<{ success: boolean; error?: string }> => {
     try {
-      const cleanRef = normalizeReferralCodeInput(userData.referralCode || pendingReferralCode || '') || undefined;
       const res = await apiFetch('/api/auth/google', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...userData,
-          referralCode: cleanRef
+          referralCode: undefined
         })
       });
       const data = await parseJsonSafe(res);
@@ -1581,13 +1728,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     referralCode?: string;
   }): Promise<{ success: boolean; error?: string }> => {
     try {
-      const cleanRef = normalizeReferralCodeInput(data.referralCode || pendingReferralCode || '') || undefined;
       const res = await apiFetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...data,
-          referralCode: cleanRef
+          referralCode: undefined
         })
       });
       const result = await parseJsonSafe(res);
@@ -1603,7 +1749,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchUserData(result.user.id).catch(() => {}),
         fetchDemoUsers().catch(() => {})
       ]);
-      addToast('Registration complete! $1.00 USDT Welcome Bonus added.', 'success');
+      addToast('Account created successfully!', 'success');
       return { success: true };
     } catch (err: any) {
       const errMsg = err?.message || 'Registration failed';
@@ -1619,6 +1765,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsAdmin(false);
     setAdminToken(null);
     setUserOrders([]);
+    setSellerOrders([]);
     setUserDeposits([]);
     setUserWithdrawals([]);
     setUserTransactions([]);
@@ -1749,7 +1896,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(data.error || 'Order failed', 'error');
         return { success: false, error: data.error };
       }
-      await Promise.all([fetchUserData(currentUser.id), fetchProducts()]);
+      await Promise.all([
+        fetchUserData(currentUser.id),
+        fetchProducts(),
+        ...(isAdmin && adminToken ? [fetchAdminData(adminToken)] : [])
+      ]);
       addToast('Order placed successfully! Thank you for shopping with us.', 'success');
       return { success: true };
     } catch (err: any) {
@@ -1815,6 +1966,152 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const fetchSellerOrders = useCallback(async () => {
+    if (!currentUser || !currentUser.isVerified) {
+      setSellerOrders([]);
+      return;
+    }
+    try {
+      const res = await apiFetch(`/api/seller/orders/${encodeURIComponent(currentUser.id)}`, {
+        headers: { 'x-user-id': currentUser.id }
+      });
+      if (res.ok) {
+        const data = await parseJsonSafe(res);
+        setSellerOrders(Array.isArray(data.orders) ? data.orders : []);
+      }
+    } catch {
+      // ignore background fetch error
+    }
+  }, [currentUser]);
+
+  const saveSellerProduct = async (
+    productData: Omit<Partial<Product>, 'deliveryCharge' | 'originalPrice'> & {
+      deliveryCharge?: number | null;
+      originalPrice?: number | null;
+    }
+  ): Promise<{ success: boolean; error?: string; product?: Product }> => {
+    if (!currentUser || !currentUser.isVerified) {
+      return {
+        success: false,
+        error: language === 'bn'
+          ? 'শুধুমাত্র V-ব্যাজ ভেরিফাইড ইউজাররা পণ্য বিক্রি করতে পারবেন।'
+          : 'Only V-Badge verified users can list products.'
+      };
+    }
+    try {
+      const isEdit = Boolean(productData.id);
+      const url = isEdit
+        ? `/api/seller/products/${encodeURIComponent(String(productData.id))}`
+        : '/api/seller/products';
+      const res = await apiFetch(url, {
+        method: isEdit ? 'PUT' : 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': currentUser.id
+        },
+        body: JSON.stringify({ ...productData, sellerId: currentUser.id })
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data.product) {
+        const errMsg = data.error || 'Could not save product';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+      await fetchProducts();
+      addToast(
+        language === 'bn'
+          ? (isEdit ? 'আপনার পণ্য আপডেট হয়েছে!' : 'নতুন পণ্য শপে যুক্ত হয়েছে!')
+          : (isEdit ? 'Product updated successfully!' : 'Your product is now live in the store!'),
+        'success'
+      );
+      return { success: true, product: data.product };
+    } catch (e: any) {
+      const errMsg = e?.message || 'Save seller product failed';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
+  };
+
+  const deleteSellerProduct = async (id: string): Promise<boolean> => {
+    if (!currentUser || !currentUser.isVerified) return false;
+    try {
+      const res = await apiFetch(`/api/seller/products/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': currentUser.id
+        },
+        body: JSON.stringify({ sellerId: currentUser.id })
+      });
+      if (res.ok) {
+        addToast(language === 'bn' ? 'পণ্য মুছে ফেলা হয়েছে।' : 'Product deleted from store.', 'info');
+        await fetchProducts();
+        return true;
+      }
+      const err = await parseJsonSafe(res);
+      addToast(err.error || 'Could not delete product', 'error');
+      return false;
+    } catch (e: any) {
+      addToast(e?.message || 'Delete product failed', 'error');
+      return false;
+    }
+  };
+
+  const resolveSellerOrder = async (
+    orderId: string,
+    action: 'complete' | 'cancel'
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!currentUser || !currentUser.isVerified) {
+      return {
+        success: false,
+        error: language === 'bn'
+          ? 'শুধুমাত্র ভেরিফাইড বিক্রেতারা অর্ডার পরিচালনা করতে পারবেন।'
+          : 'Only verified sellers can manage seller orders.'
+      };
+    }
+    try {
+      const res = await apiFetch(`/api/seller/orders/${encodeURIComponent(orderId)}/action`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': currentUser.id
+        },
+        body: JSON.stringify({ sellerId: currentUser.id, action })
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) {
+        const errMsg = data.error || 'Action failed';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+      if (data.seller) {
+        setCurrentUser(data.seller);
+      }
+      await Promise.all([fetchSellerOrders(), fetchUserData(currentUser.id), fetchProducts()]);
+      const paidVal = Number(data.order?.paidAmount ?? data.order?.productPrice ?? 0).toFixed(2);
+      if (action === 'complete') {
+        addToast(
+          language === 'bn'
+            ? `অর্ডার সফল হয়েছে! +$${paidVal} USDT আপনার ব্যালেন্সে যোগ হয়েছে।`
+            : `Order completed! +$${paidVal} USDT credited to your balance.`,
+          'success'
+        );
+      } else {
+        addToast(
+          language === 'bn'
+            ? `অর্ডার বাতিল হয়েছে। $${paidVal} USDT ক্রেতার একাউন্টে ফেরত পাঠানো হয়েছে।`
+            : `Order cancelled. $${paidVal} USDT refunded to buyer.`,
+          'info'
+        );
+      }
+      return { success: true };
+    } catch (e: any) {
+      const errMsg = e?.message || 'Order action error';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
+  };
+
   const submitDeposit = async (amount: number, txHash: string, network?: string) => {
     if (!currentUser) {
       setIsAuthModalOpen(true);
@@ -1831,8 +2128,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(data.error || 'Deposit submission failed', 'error');
         return { success: false, error: data.error };
       }
-      await fetchUserData(currentUser.id);
-      addToast('Deposit request submitted! Admin will review and credit your balance.', 'success');
+      await Promise.all([
+        fetchUserData(currentUser.id),
+        fetchPublicFeed(),
+        ...(isAdmin && adminToken ? [fetchAdminData(adminToken)] : [])
+      ]);
+      const depBdt = data.deposit?.amountBdt
+        ? ` (৳${Number(data.deposit.amountBdt).toLocaleString()} BDT)`
+        : '';
+      addToast(
+        `Deposit of $${Number(amount).toFixed(2)} USDT${depBdt} submitted! Admin will review shortly.`,
+        'success'
+      );
       return { success: true };
     } catch (err: any) {
       addToast(err.message || 'Deposit error', 'error');
@@ -1856,7 +2163,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(data.error || 'Withdrawal failed', 'error');
         return { success: false, error: data.error };
       }
-      await fetchUserData(currentUser.id);
+      await Promise.all([
+        fetchUserData(currentUser.id),
+        fetchPublicFeed(),
+        ...(isAdmin && adminToken ? [fetchAdminData(adminToken)] : [])
+      ]);
       const label = data.withdrawal?.network || methodId || 'Mobile Banking';
       const amtText = data.withdrawal?.amountBdt
         ? `৳${Number(data.withdrawal.amountBdt).toFixed(0)} BDT`
@@ -1916,14 +2227,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       await fetchUserData(currentUser.id);
       await fetchDemoUsers();
-      if (data.firstTaskBonus) {
-        addToast(
-          `🎉 Claimed +$${data.reward} USDT! Your inviter also received a +$${data.firstTaskBonus.bonusAmount.toFixed(2)} (${data.firstTaskBonus.bonusPercent}%) first-claim referral bonus!`,
-          'success'
-        );
-      } else {
-        addToast(`🎉 Claimed +$${data.reward} USDT!`, 'success');
-      }
+      addToast(`🎉 Claimed +$${data.reward} USDT!`, 'success');
       return { success: true, reward: data.reward };
     } catch (err: any) {
       addToast(err.message || 'Claim error', 'error');
@@ -2271,6 +2575,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const resolveAdminOrder = async (
+    orderId: string,
+    action: 'complete' | 'cancel',
+    reason?: string
+  ): Promise<boolean> => {
+    try {
+      const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(orderId)}/action`, {
+        method: 'POST',
+        headers: getAdminHeaders(),
+        body: JSON.stringify({ action, reason })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (data?.order) {
+          setAllOrders((prev) => prev.map((o) => (o.id === data.order.id ? data.order : o)));
+        }
+        if (data?.buyer?.id) {
+          setAllUsers((prev) => prev.map((u) => (u.id === data.buyer.id ? data.buyer : u)));
+        }
+        addToast(
+          action === 'complete'
+            ? `Order #${orderId} marked as Success!`
+            : `Order #${orderId} cancelled and refunded to buyer wallet.`,
+          action === 'complete' ? 'success' : 'info'
+        );
+        await Promise.all([fetchAdminData(), fetchProducts()]);
+        return true;
+      } else {
+        addToast(data.error || `Failed to ${action} order`, 'error');
+        return false;
+      }
+    } catch (e: any) {
+      addToast(e.message || `Failed to ${action} order`, 'error');
+      return false;
+    }
+  };
+
   const saveProduct = async (
     productData: Omit<Partial<Product>, 'deliveryCharge' | 'originalPrice'> & {
       deliveryCharge?: number | null;
@@ -2288,6 +2629,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(productData)
       });
       if (res.ok) {
+        const saved = await res.json().catch(() => null);
+        if (saved?.product?.id) {
+          setProducts((prev) => {
+            const exists = prev.some((p) => p.id === saved.product.id);
+            return exists
+              ? prev.map((p) => (p.id === saved.product.id ? saved.product : p))
+              : [saved.product, ...prev];
+          });
+        }
         addToast(`Product ${isEdit ? 'updated' : 'added'} successfully!`, 'success');
         await fetchProducts();
       } else {
@@ -2306,6 +2656,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: getAdminHeaders()
       });
       if (res.ok) {
+        setProducts((prev) => prev.filter((p) => p.id !== id));
         addToast('Product deleted', 'info');
         await fetchProducts();
       }
@@ -2511,8 +2862,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         banners,
         videoBanners,
         products,
+        focusedProductId,
+        setFocusedProductId,
+        openProductInCatalog,
+        walletFocusTab,
+        setWalletFocusTab,
+        openWalletWithdraw,
         productComments,
         userOrders,
+        sellerOrders,
         userDeposits,
         userWithdrawals,
         userTransactions,
@@ -2554,6 +2912,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchProductComments,
         addProductComment,
         deleteProductComment,
+        fetchSellerOrders,
+        saveSellerProduct,
+        deleteSellerProduct,
+        resolveSellerOrder,
         submitDeposit,
         submitWithdrawal,
         claimReward,
@@ -2575,6 +2937,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         rejectDeposit,
         approveWithdrawal,
         rejectWithdrawal,
+        resolveAdminOrder,
         saveProduct,
         deleteProduct,
         updateSettings,
