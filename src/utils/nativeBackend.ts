@@ -129,6 +129,7 @@ interface NativeDatabaseSchema {
   adminPassword: string;
   adminTokens: string[];
   adminTokenOwners: Record<string, string>;
+  revokedAdminJtis?: string[];
 }
 
 const DEFAULT_DEPOSIT_NETWORKS: DepositNetworkConfig[] = [
@@ -948,7 +949,8 @@ function createSeedData(): NativeDatabaseSchema {
     notificationLogs: [],
     adminPassword: DEFAULT_ADMIN_PASSWORD,
     adminTokens: [],
-    adminTokenOwners: {}
+    adminTokenOwners: {},
+    revokedAdminJtis: []
   };
 }
 
@@ -982,6 +984,7 @@ class NativeBackendEngine {
             },
             adminTokens: Array.isArray(parsed.adminTokens) ? parsed.adminTokens : [],
             adminTokenOwners: parsed.adminTokenOwners || {},
+            revokedAdminJtis: Array.isArray(parsed.revokedAdminJtis) ? parsed.revokedAdminJtis.slice(-100) : [],
             deposits: (() => {
               const list: DepositRequest[] = Array.isArray(parsed.deposits) ? [...parsed.deposits] : [...seed.deposits];
               const hasBdDep = list.some((d) => /bkash|nagad|rocket|upay/i.test(String(d.network || '')));
@@ -1585,12 +1588,45 @@ class NativeBackendEngine {
     };
   }
 
+  private decodeSignedTokenPayload(token: string): { uid: string; exp: number; jti: string } | null {
+    if (!token || !token.startsWith('ceg_adm_v1.')) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3 || !parts[1]) return null;
+    try {
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const padded = b64 + '==='.slice((b64.length + 3) % 4);
+      const parsed = JSON.parse(atob(padded));
+      if (!parsed || typeof parsed.uid !== 'string' || typeof parsed.jti !== 'string') {
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
   private checkAdminAuth(headers: Record<string, string>): { ok: boolean; status: number; error?: string; ownerId?: string } {
     const token = (headers['x-admin-token'] || headers['authorization']?.replace(/^Bearer\s+/i, '') || '').trim();
-    if (!token || !this.data.adminTokens.includes(token)) {
+    if (!token) {
       return { ok: false, status: 401, error: 'Unauthorized: Valid admin authentication required' };
     }
-    const boundUserId = this.data.adminTokenOwners[token];
+
+    let boundUserId = this.data.adminTokenOwners[token];
+    const hasLocalToken = this.data.adminTokens.includes(token);
+
+    if (!hasLocalToken) {
+      const signed = this.decodeSignedTokenPayload(token);
+      if (
+        !signed ||
+        typeof signed.exp !== 'number' ||
+        signed.exp <= Date.now() ||
+        (this.data.revokedAdminJtis || []).includes(signed.jti)
+      ) {
+        return { ok: false, status: 401, error: 'Unauthorized: Valid admin authentication required' };
+      }
+      boundUserId = signed.uid;
+    }
+
     const headerUserId = (headers['x-user-id'] || '').trim();
     const effectiveUserId = headerUserId || boundUserId;
     const owner = effectiveUserId ? this.getUserById(effectiveUserId) : undefined;
@@ -1882,6 +1918,14 @@ class NativeBackendEngine {
       if (method === 'POST' && pathname === '/api/auth/admin-logout') {
         const token = (headers['x-admin-token'] || '').trim();
         if (token) {
+          const signed = this.decodeSignedTokenPayload(token);
+          if (signed?.jti) {
+            if (!Array.isArray(this.data.revokedAdminJtis)) this.data.revokedAdminJtis = [];
+            if (!this.data.revokedAdminJtis.includes(signed.jti)) {
+              this.data.revokedAdminJtis.push(signed.jti);
+              this.data.revokedAdminJtis = this.data.revokedAdminJtis.slice(-100);
+            }
+          }
           this.data.adminTokens = this.data.adminTokens.filter((t) => t !== token);
           delete this.data.adminTokenOwners[token];
           this.save();

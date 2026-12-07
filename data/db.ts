@@ -181,6 +181,7 @@ export interface DatabaseSchema {
   adminPassword: string;
   adminTokens: string[];
   adminTokenOwners?: Record<string, string>;
+  revokedAdminJtis?: string[];
   userPasswordHashes?: Record<string, string>;
 }
 
@@ -1440,6 +1441,7 @@ class DatabaseManager {
             parsed.adminTokenOwners && typeof parsed.adminTokenOwners === 'object'
               ? parsed.adminTokenOwners
               : {},
+          revokedAdminJtis: Array.isArray(parsed.revokedAdminJtis) ? parsed.revokedAdminJtis.slice(-100) : [],
           userPasswordHashes:
             parsed.userPasswordHashes && typeof parsed.userPasswordHashes === 'object'
               ? parsed.userPasswordHashes
@@ -1489,6 +1491,7 @@ class DatabaseManager {
       adminPassword: DEFAULT_ADMIN_PASSWORD,
       adminTokens: [],
       adminTokenOwners: {},
+      revokedAdminJtis: [],
       userPasswordHashes: {}
     };
     this.saveDataSync(initialData);
@@ -4590,6 +4593,101 @@ class DatabaseManager {
   }
 
   // --- ADMIN AUTH & PASSWORD MANAGEMENT ---
+  private getAdminSigningSecret(): string {
+    const baseSecret =
+      (process.env.ADMIN_TOKEN_SECRET || process.env.SESSION_SECRET || '').trim() ||
+      'ceg-hmac-key::gen-lang-client-0789647142';
+    return crypto
+      .createHash('sha256')
+      .update(`${baseSecret}::${this.data.adminPassword}`)
+      .digest('hex');
+  }
+
+  private getAdminPasswordVersion(): string {
+    return crypto.createHash('sha256').update(this.data.adminPassword).digest('hex').slice(0, 12);
+  }
+
+  private signAdminToken(userId: string): string {
+    const payload = {
+      uid: userId,
+      pv: this.getAdminPasswordVersion(),
+      iat: Date.now(),
+      exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      jti: crypto.randomBytes(12).toString('hex')
+    };
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.getAdminSigningSecret())
+      .update(encoded)
+      .digest('base64url');
+    return `ceg_adm_v1.${encoded}.${sig}`;
+  }
+
+  private parseSignedAdminToken(
+    token: string,
+    ignorePasswordVersionOrExpiry = false
+  ): { uid: string; pv: string; iat: number; exp: number; jti: string } | null {
+    if (!token || !token.startsWith('ceg_adm_v1.')) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [, encoded, sig] = parts;
+    if (!encoded || !sig) return null;
+
+    if (!ignorePasswordVersionOrExpiry) {
+      const expectedSig = crypto
+        .createHmac('sha256', this.getAdminSigningSecret())
+        .update(encoded)
+        .digest('base64url');
+      const sigBuf = Buffer.from(sig, 'utf8');
+      const expectedBuf = Buffer.from(expectedSig, 'utf8');
+      if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+        return null;
+      }
+    }
+
+    try {
+      const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+      if (!decoded || typeof decoded.uid !== 'string' || typeof decoded.jti !== 'string') {
+        return null;
+      }
+      if (!ignorePasswordVersionOrExpiry) {
+        if (decoded.pv !== this.getAdminPasswordVersion()) return null;
+        if (typeof decoded.exp !== 'number' || decoded.exp <= Date.now()) return null;
+        if (Array.isArray(this.data.revokedAdminJtis) && this.data.revokedAdminJtis.includes(decoded.jti)) {
+          return null;
+        }
+      }
+      return decoded;
+    } catch {
+      return null;
+    }
+  }
+
+  public issueAdminTokenForUser(userId: string): string {
+    const appUser = this.getUserById(userId);
+    if (!appUser || !appUser.isVerified || appUser.status !== 'active') {
+      throw new Error('Only verified accounts can access the Admin Panel.');
+    }
+    const token = this.signAdminToken(appUser.id);
+    if (!Array.isArray(this.data.adminTokens)) {
+      this.data.adminTokens = [];
+    }
+    if (!this.data.adminTokenOwners || typeof this.data.adminTokenOwners !== 'object') {
+      this.data.adminTokenOwners = {};
+    }
+    this.data.adminTokens.push(token);
+    this.data.adminTokenOwners[token] = appUser.id;
+    if (this.data.adminTokens.length > 20) {
+      const removed = this.data.adminTokens.slice(0, this.data.adminTokens.length - 20);
+      this.data.adminTokens = this.data.adminTokens.slice(-20);
+      removed.forEach((tok) => {
+        delete this.data.adminTokenOwners?.[tok];
+      });
+    }
+    this.save();
+    return token;
+  }
+
   public verifyAdminLogin(email: string, password: string, userId?: string): string | null {
     const appUser = userId ? this.getUserById(userId) : undefined;
     if (!appUser || !appUser.isVerified || appUser.status !== 'active') {
@@ -4600,48 +4698,51 @@ class DatabaseManager {
     if (!isValidEmail || password !== this.data.adminPassword) {
       return null;
     }
-    const token = crypto.randomBytes(24).toString('hex');
-    if (!Array.isArray(this.data.adminTokens)) {
-      this.data.adminTokens = [];
-    }
-    if (!this.data.adminTokenOwners || typeof this.data.adminTokenOwners !== 'object') {
-      this.data.adminTokenOwners = {};
-    }
-    this.data.adminTokens.push(token);
-    if (userId) {
-      const appUser = this.getUserById(userId);
-      if (appUser) {
-        this.data.adminTokenOwners[token] = appUser.id;
-      }
-    }
-    if (this.data.adminTokens.length > 20) {
-      const removed = this.data.adminTokens.slice(0, this.data.adminTokens.length - 20);
-      this.data.adminTokens = this.data.adminTokens.slice(-20);
-      removed.forEach((tok) => {
-        delete this.data.adminTokenOwners?.[tok];
-      });
-    }
-    this.save();
+    const token = this.issueAdminTokenForUser(appUser.id);
     this.logAudit(
       'ADMIN_LOGIN',
-      `Administrator authenticated${userId ? ` via verified account (${userId})` : ''} and started a secure session`
+      `Administrator authenticated via verified account (${appUser.id}) and started a secure session`
     );
     return token;
   }
 
   public verifyAdminToken(token: string): boolean {
-    if (!token || !Array.isArray(this.data.adminTokens)) return false;
-    return this.data.adminTokens.includes(token);
+    if (!token) return false;
+    if (token.startsWith('ceg_adm_v1.')) {
+      return this.parseSignedAdminToken(token) !== null;
+    }
+    return Array.isArray(this.data.adminTokens) && this.data.adminTokens.includes(token);
   }
 
   public getAdminTokenOwner(token: string): string | undefined {
-    if (!token || !this.data.adminTokenOwners) return undefined;
+    if (!token) return undefined;
+    if (token.startsWith('ceg_adm_v1.')) {
+      const parsed = this.parseSignedAdminToken(token);
+      if (parsed?.uid) return parsed.uid;
+    }
+    if (!this.data.adminTokenOwners) return undefined;
     return this.data.adminTokenOwners[token] || undefined;
   }
 
   public revokeAdminToken(token: string): void {
-    if (!token || !Array.isArray(this.data.adminTokens)) return;
-    this.data.adminTokens = this.data.adminTokens.filter(t => t !== token);
+    if (!token) return;
+    if (token.startsWith('ceg_adm_v1.')) {
+      const parsed = this.parseSignedAdminToken(token, true);
+      if (parsed?.jti) {
+        if (!Array.isArray(this.data.revokedAdminJtis)) {
+          this.data.revokedAdminJtis = [];
+        }
+        if (!this.data.revokedAdminJtis.includes(parsed.jti)) {
+          this.data.revokedAdminJtis.push(parsed.jti);
+          if (this.data.revokedAdminJtis.length > 100) {
+            this.data.revokedAdminJtis = this.data.revokedAdminJtis.slice(-100);
+          }
+        }
+      }
+    }
+    if (Array.isArray(this.data.adminTokens)) {
+      this.data.adminTokens = this.data.adminTokens.filter(t => t !== token);
+    }
     if (this.data.adminTokenOwners) {
       delete this.data.adminTokenOwners[token];
     }
@@ -4657,7 +4758,10 @@ class DatabaseManager {
       throw new Error('New password must be at least 6 characters');
     }
     this.data.adminPassword = trimmed;
-    const newToken = crypto.randomBytes(24).toString('hex');
+    this.data.revokedAdminJtis = [];
+    const newToken = ownerUserId
+      ? this.signAdminToken(ownerUserId)
+      : crypto.randomBytes(24).toString('hex');
     this.data.adminTokens = [newToken];
     this.data.adminTokenOwners = ownerUserId ? { [newToken]: ownerUserId } : {};
     this.save();

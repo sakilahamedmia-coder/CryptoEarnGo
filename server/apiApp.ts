@@ -1350,8 +1350,15 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
   app.put('/api/admin/users/:userId/id', (req: Request, res: Response) => {
     try {
       const { newUserId } = req.body || {};
+      const token = extractAdminToken(req);
+      const tokenOwner = db.getAdminTokenOwner(token);
       const result = db.adminUpdateVerifiedUserId(req.params.userId, newUserId);
-      res.json({ success: true, ...result });
+      let refreshedToken: string | undefined;
+      if (tokenOwner && tokenOwner === result.oldUserId) {
+        db.revokeAdminToken(token);
+        refreshedToken = db.issueAdminTokenForUser(result.newUserId);
+      }
+      res.json({ success: true, ...result, ...(refreshedToken ? { adminToken: refreshedToken } : {}) });
     } catch (err: any) {
       res.status(400).json({ error: err.message });
     }

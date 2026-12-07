@@ -209,7 +209,7 @@ export async function probeOnlineApiBaseUrl(): Promise<string> {
           baseFetch,
           `${base}/api/health`,
           { method: 'GET', redirect: 'manual' },
-          2500
+          4500
         );
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (res.ok && ct.includes('application/json')) {
@@ -300,7 +300,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
             redirect: 'manual',
             credentials: init?.credentials || (isCurrentOrigin ? 'include' : 'omit')
           },
-          3000
+          8000
         );
         if (isHtmlOrGatewayFailure(response)) {
           continue;

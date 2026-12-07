@@ -66,6 +66,46 @@ async function parseJsonSafe(res: Response): Promise<any> {
   }
 }
 
+const ADMIN_SESSION_KEY = 'ceg_admin_session';
+
+interface PersistedAdminSession {
+  token: string;
+  userId: string;
+  isOpen?: boolean;
+}
+
+function persistAdminSession(session: PersistedAdminSession | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (session && session.token && session.userId) {
+      localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(session));
+    } else {
+      localStorage.removeItem(ADMIN_SESSION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadPersistedAdminSession(): PersistedAdminSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(ADMIN_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.token === 'string' && typeof parsed.userId === 'string') {
+      return {
+        token: parsed.token.trim(),
+        userId: parsed.userId.trim(),
+        isOpen: Boolean(parsed.isOpen)
+      };
+    }
+  } catch {
+    // ignore parse errors
+  }
+  return null;
+}
+
 function persistUserSession(userId: string | null) {
   if (typeof window === 'undefined') return;
   try {
@@ -401,13 +441,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await apiFetch('/api/settings/public', { cache: 'no-store' });
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
         if (data.publicAppUrl) {
           setCachedPublicAppUrl(data.publicAppUrl);
         }
         setSettings(data.settings);
         setBanners(data.banners || []);
         setVideoBanners(data.videoBanners || []);
+        setRealtimeConnected(true);
       }
     } catch (e) {
       console.error('Failed to load public settings:', e);
@@ -579,15 +620,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ]);
 
         if (statsRes.status === 401 || statsRes.status === 403) {
+          const errBody = await parseJsonSafe(statsRes.clone()).catch(() => ({}));
+          if (errBody?.offline) {
+            return;
+          }
+          persistAdminSession(null);
           setIsAdmin(false);
           setAdminToken(null);
           if (statsRes.status === 403) {
             setIsProfileAdminOpen(false);
           }
+          addToast(
+            errBody?.error || 'Admin session expired or access changed. Please sign in again.',
+            'warning'
+          );
           return;
         }
 
-        if (statsRes.ok) setAdminStats((await statsRes.json()).stats);
+        if (statsRes.ok) {
+          setAdminStats((await statsRes.json()).stats);
+          setRealtimeConnected(true);
+        }
         if (usersRes.ok) setAllUsers((await usersRes.json()).users);
         if (depRes.ok) setAllDeposits((await depRes.json()).deposits);
         if (wthRes.ok) setAllWithdrawals((await wthRes.json()).withdrawals);
@@ -602,7 +655,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.error('Failed to fetch admin data:', e);
       }
     },
-    [adminToken, currentUser?.id]
+    [adminToken, currentUser?.id, addToast]
   );
 
   const refreshAllData = useCallback(async () => {
@@ -672,7 +725,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 setCurrentUser(data.user);
                 persistUserSession(data.user.id);
                 await fetchUserData(data.user.id);
-                if (isAdminPath) {
+
+                const savedAdmin = loadPersistedAdminSession();
+                if (
+                  data.user?.isVerified &&
+                  savedAdmin &&
+                  savedAdmin.userId === data.user.id &&
+                  savedAdmin.token
+                ) {
+                  setAdminToken(savedAdmin.token);
+                  setIsAdmin(true);
+                  if (isAdminPath || savedAdmin.isOpen) {
+                    setActiveMobileTab('profile');
+                    setIsProfileAdminOpen(true);
+                  }
+                  await fetchAdminData(savedAdmin.token, data.user.id);
+                } else if (isAdminPath) {
                   setActiveMobileTab('profile');
                   if (data.user?.isVerified) {
                     setIsProfileAdminOpen(true);
@@ -683,6 +751,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
             } else if (res.status === 404) {
               persistUserSession(null);
+              persistAdminSession(null);
             }
           }
         } catch (e) {
@@ -716,11 +785,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ]);
     };
     init();
-  }, [fetchPublicData, fetchProducts, fetchProductComments, fetchPublicFeed, fetchDemoUsers, fetchVerifiedAgents, fetchUserData, addToast]);
+  }, [fetchPublicData, fetchProducts, fetchProductComments, fetchPublicFeed, fetchDemoUsers, fetchVerifiedAgents, fetchUserData, fetchAdminData, addToast]);
+
+  // Keep persisted admin session synchronized while verified admin stays active
+  useEffect(() => {
+    if (isAuthChecking) return;
+    if (isAdmin && adminToken && currentUser?.id && currentUser.isVerified) {
+      persistAdminSession({
+        token: adminToken,
+        userId: currentUser.id,
+        isOpen: isProfileAdminOpen
+      });
+    }
+  }, [isAuthChecking, isAdmin, adminToken, currentUser?.id, currentUser?.isVerified, isProfileAdminOpen]);
 
   // Auto-lock Admin Panel if user logs out or loses verified status
   useEffect(() => {
+    if (isAuthChecking) return;
     if (!currentUser || !currentUser.isVerified) {
+      persistAdminSession(null);
       setIsProfileAdminOpen(false);
       setIsAdmin(false);
       setAdminToken(null);
@@ -733,7 +816,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAuditLogs([]);
       setAdminNotificationLogs([]);
     }
-  }, [currentUser?.id, currentUser?.isVerified]);
+  }, [isAuthChecking, currentUser?.id, currentUser?.isVerified]);
 
   const openProfileAdminPanel = useCallback(() => {
     if (!currentUser) {
@@ -1367,6 +1450,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let isDisposed = false;
     let retryAttempt = 0;
+    let lastOpenedAt = 0;
 
     const events = [
       'user_status_changed',
@@ -1397,6 +1481,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'push_notification'
     ];
 
+    const verifyOnlineHealth = async (): Promise<boolean> => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return false;
+      }
+      try {
+        const res = await apiFetch('/api/health', { cache: 'no-store' });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    };
+
     const connectSSE = () => {
       if (isDisposed) return;
       if (isCapacitorNative() && isUsingLocalNativeBackend()) {
@@ -1416,6 +1512,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         es.onopen = () => {
           const isReconnect = retryAttempt > 0;
+          lastOpenedAt = Date.now();
           retryAttempt = 0;
           setRealtimeConnected(true);
           if (isReconnect) {
@@ -1443,9 +1540,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             es.close();
             return;
           }
-          setRealtimeConnected(false);
+
+          // Serverless platforms (e.g. Vercel) close long-lived SSE sockets after ~25-30s;
+          // confirm real reachability with /api/health before showing offline state.
+          void verifyOnlineHealth().then((healthy) => {
+            if (isDisposed) return;
+            setRealtimeConnected(healthy);
+          });
+
           if (es.readyState === EventSource.CLOSED && !isDisposed) {
-            const delayMs = Math.min(15000, 1500 * Math.pow(2, retryAttempt));
+            const stayedOpenShort = lastOpenedAt > 0 && Date.now() - lastOpenedAt < 35000;
+            const delayMs = stayedOpenShort
+              ? Math.min(25000, 4000 * Math.pow(1.5, retryAttempt))
+              : Math.min(15000, 1500 * Math.pow(2, retryAttempt));
             retryAttempt += 1;
             if (reconnectTimer) clearTimeout(reconnectTimer);
             reconnectTimer = setTimeout(async () => {
@@ -1846,6 +1953,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logoutUser = () => {
     persistUserSession(null);
+    persistAdminSession(null);
     setCurrentUser(null);
     setIsProfileAdminOpen(false);
     setIsAdmin(false);
@@ -1872,11 +1980,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password, userId: currentUser.id })
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data.token) {
         addToast(data.error || 'Incorrect admin password or email!', 'error');
         return false;
       }
+      persistAdminSession({
+        token: data.token,
+        userId: currentUser.id,
+        isOpen: isProfileAdminOpen
+      });
       setAdminToken(data.token);
       setIsAdmin(true);
       await fetchAdminData(data.token, currentUser.id);
@@ -1895,6 +2008,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: getAdminHeaders(adminToken)
       }).catch(() => {});
     }
+    persistAdminSession(null);
     setIsAdmin(false);
     setAdminToken(null);
     setAdminStats(null);
@@ -1917,13 +2031,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: getAdminHeaders(),
         body: JSON.stringify({ currentPassword, newPassword })
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
         addToast(data.error || 'Failed to change password', 'error');
         return { success: false, error: data.error };
       }
       if (data.token) {
         setAdminToken(data.token);
+        if (currentUser?.id) {
+          persistAdminSession({
+            token: data.token,
+            userId: currentUser.id,
+            isOpen: isProfileAdminOpen
+          });
+        }
       }
       addToast('Admin password updated successfully!', 'success');
       await fetchAdminData(data.token, currentUser?.id);
@@ -2546,15 +2667,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const updatedUser = json.user as User;
         const effectiveAdminUserId =
           currentUser && currentUser.id === json.oldUserId ? updatedUser.id : currentUser?.id;
+        const nextToken = typeof json.adminToken === 'string' && json.adminToken ? json.adminToken : adminToken;
         if (currentUser && currentUser.id === json.oldUserId) {
           setCurrentUser(updatedUser);
           persistUserSession(updatedUser.id);
+          if (nextToken) {
+            setAdminToken(nextToken);
+            persistAdminSession({
+              token: nextToken,
+              userId: updatedUser.id,
+              isOpen: isProfileAdminOpen
+            });
+          }
         }
         addToast(`Verified User ID updated: ${json.oldUserId} → ${updatedUser.id}`, 'success');
         await Promise.all([
           fetchDemoUsers(),
           fetchPublicFeed(),
-          fetchAdminData(adminToken || undefined, effectiveAdminUserId)
+          fetchAdminData(nextToken || undefined, effectiveAdminUserId)
         ]);
         return true;
       } else {

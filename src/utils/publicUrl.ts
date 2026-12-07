@@ -1,10 +1,12 @@
+export const VERCEL_PUBLIC_APP_URL = 'https://crypto-earn-go.vercel.app';
+
 export const DEFAULT_PUBLIC_APP_URL =
   'https://ais-dev-3ss5cnaatd5c5lkz7gr5wj-857917240172.asia-northeast1.run.app';
 
 export const SHARED_PUBLIC_APP_URL =
   'https://ais-pre-3ss5cnaatd5c5lkz7gr5wj-857917240172.asia-northeast1.run.app';
 
-export const PRODUCTION_APP_URL = DEFAULT_PUBLIC_APP_URL;
+export const PRODUCTION_APP_URL = VERCEL_PUBLIC_APP_URL;
 
 const PUBLIC_URL_CACHE_KEY = 'ceg_public_app_url';
 const API_BASE_CACHE_KEY = 'ceg_api_base_url';
@@ -52,6 +54,10 @@ export function getOnlineApiCandidateUrls(): string[] {
     // ignore
   }
 
+  // Prefer the open public Vercel production backend first for external APK clients
+  // (AI Studio Cloud Run preview URLs require interactive browser session cookies)
+  pushCandidate(VERCEL_PUBLIC_APP_URL);
+
   if (typeof window !== 'undefined') {
     try {
       pushCandidate(window.localStorage.getItem(API_BASE_CACHE_KEY));
@@ -61,8 +67,6 @@ export function getOnlineApiCandidateUrls(): string[] {
     }
   }
 
-  // Prefer shared public Cloud Run endpoint when accessed externally (e.g. installed Android APK),
-  // then fall back to primary dev Cloud Run endpoint.
   pushCandidate(SHARED_PUBLIC_APP_URL);
   pushCandidate(DEFAULT_PUBLIC_APP_URL);
 
