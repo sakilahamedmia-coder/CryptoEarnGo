@@ -42,10 +42,23 @@ import {
   loadStoredLanguage,
   persistLanguage
 } from '../utils/i18n';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  User as FirebaseAuthUser
+} from 'firebase/auth';
+import {
+  firebaseAuth,
+  googleAuthProvider,
+  syncFirebaseUserToFirestore
+} from '../lib/firebase';
 
 async function parseJsonSafe(res: Response): Promise<any> {
   const text = await res.text();
-  if (!text) return {};
+  if (!text) {
+    return res.ok ? {} : { error: `Server error (${res.status}). Please try again.` };
+  }
   try {
     return JSON.parse(text);
   } catch {
@@ -169,7 +182,19 @@ interface AppContextType {
   fetchVerifiedAgents: () => Promise<void>;
   addToast: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
   loginUser: (email: string, password?: string) => Promise<{ success: boolean; error?: string }>;
-  googleSignIn: (userData: { email: string; name: string; avatar?: string; referralCode?: string }) => Promise<{ success: boolean; error?: string }>;
+  googleSignIn: (userData: {
+    email: string;
+    name: string;
+    googleId?: string;
+    avatar?: string;
+    referralCode?: string;
+  }) => Promise<{ success: boolean; user?: User; error?: string }>;
+  signInWithGooglePopup: () => Promise<{
+    success: boolean;
+    error?: string;
+    cancelled?: boolean;
+    fallbackToPicker?: boolean;
+  }>;
   registerUser: (data: { name: string; email: string; password?: string; referralCode?: string }) => Promise<{ success: boolean; error?: string }>;
   logoutUser: () => void;
   adminLogin: (password: string, email?: string) => Promise<boolean>;
@@ -302,6 +327,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [walletFocusTab, setWalletFocusTab] = useState<'deposit' | 'withdraw' | 'agent' | null>(null);
   const [referralLandingCode, setReferralLandingCode] = useState<string | null>(null);
   const [pendingReferralCode, setPendingReferralCode] = useState<string | null>(null);
+  const [, setFirebaseUser] = useState<FirebaseAuthUser | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(firebaseAuth, (fbUser) => {
+      setFirebaseUser(fbUser);
+    });
+    return () => unsubscribe();
+  }, []);
 
   const openProductInCatalog = useCallback((productId: string) => {
     setFocusedProductId(productId);
@@ -1687,9 +1720,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const googleSignIn = async (userData: {
     email: string;
     name: string;
+    googleId?: string;
     avatar?: string;
     referralCode?: string;
-  }): Promise<{ success: boolean; error?: string }> => {
+  }): Promise<{ success: boolean; user?: User; error?: string }> => {
     try {
       const res = await apiFetch('/api/auth/google', {
         method: 'POST',
@@ -1713,9 +1747,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchDemoUsers().catch(() => {})
       ]);
       addToast(`Connected with Google as ${data.user.name}`, 'success');
-      return { success: true };
+      return { success: true, user: data.user };
     } catch (err: any) {
       const errMsg = err?.message || 'Google Sign-In error';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
+  };
+
+  const signInWithGooglePopup = async (): Promise<{
+    success: boolean;
+    error?: string;
+    cancelled?: boolean;
+    fallbackToPicker?: boolean;
+  }> => {
+    if (isCapacitorNative()) {
+      return { success: false, fallbackToPicker: true };
+    }
+    try {
+      const credential = await signInWithPopup(firebaseAuth, googleAuthProvider);
+      const fbUser = credential.user;
+      const email = String(fbUser.email || '').trim().toLowerCase();
+      if (!email) {
+        return { success: false, error: 'Google account did not return an email address.' };
+      }
+      const displayName = String(fbUser.displayName || email.split('@')[0]).trim();
+      const res = await googleSignIn({
+        email,
+        name: displayName,
+        googleId: fbUser.uid,
+        avatar: fbUser.photoURL || undefined
+      });
+      if (!res.success || !res.user) {
+        return { success: false, error: res.error || 'Google Sign-In failed' };
+      }
+      syncFirebaseUserToFirestore(fbUser, res.user.id, res.user.country).catch((err) => {
+        console.warn('[Firestore Profile Sync]:', err?.message || err);
+      });
+      return { success: true };
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return { success: false, cancelled: true };
+      }
+      if (
+        code === 'auth/unauthorized-domain' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/popup-blocked'
+      ) {
+        return {
+          success: false,
+          fallbackToPicker: true,
+          error: err?.message || 'Google popup sign-in unavailable in this browser context.'
+        };
+      }
+      const errMsg = err?.message || 'Google Sign-In failed';
       addToast(errMsg, 'error');
       return { success: false, error: errMsg };
     }
@@ -1771,6 +1857,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUserTransactions([]);
     setUserNotifications([]);
     setReferralData(null);
+    signOut(firebaseAuth).catch(() => {});
     addToast('Logged out successfully', 'info');
   };
 
@@ -2902,6 +2989,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast,
         loginUser,
         googleSignIn,
+        signInWithGooglePopup,
         registerUser,
         logoutUser,
         adminLogin,

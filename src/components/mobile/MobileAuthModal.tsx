@@ -71,6 +71,7 @@ export const MobileAuthModal: React.FC<MobileAuthModalProps> = ({ mandatory = fa
     loginUser,
     registerUser,
     googleSignIn,
+    signInWithGooglePopup,
     realtimeConnected,
     t,
     tr
@@ -148,8 +149,27 @@ export const MobileAuthModal: React.FC<MobileAuthModalProps> = ({ mandatory = fa
     }
   };
 
-  const handleOpenGoogleChooser = () => {
+  const handleOpenGoogleChooser = async () => {
+    if (isLoading) return;
     setFormError(null);
+    setIsLoading(true);
+    try {
+      const popupResult = await signInWithGooglePopup();
+      if (popupResult.success) {
+        setIsAuthModalOpen(false);
+        return;
+      }
+      if (popupResult.cancelled) {
+        return;
+      }
+      if (!popupResult.fallbackToPicker && popupResult.error) {
+        setFormError(popupResult.error);
+        return;
+      }
+    } finally {
+      setIsLoading(false);
+    }
+
     setSavedAccounts(loadSavedGoogleAccounts());
     if (email.trim() && email.includes('@')) {
       setGoogleEmail(email.trim());

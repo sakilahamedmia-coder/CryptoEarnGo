@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import {
@@ -93,12 +94,71 @@ function sanitizeProductImageUrl(raw: unknown): string {
   return DEFAULT_PRODUCT_IMAGE;
 }
 
-const DB_DIR = path.resolve(process.cwd(), 'data');
-const DB_FILE = path.resolve(DB_DIR, 'database.json');
+const SEED_DB_DIR = path.resolve(process.cwd(), 'data');
+const SEED_DB_FILE = path.resolve(SEED_DB_DIR, 'database.json');
+const IS_SERVERLESS_RUNTIME = Boolean(
+  process.env.VERCEL ||
+  process.env.VERCEL_ENV ||
+  process.env.AWS_LAMBDA_FUNCTION_NAME ||
+  process.env.NOW_REGION
+);
+
+function resolveDatabasePaths() {
+  let seedDirWritable = false;
+  if (!IS_SERVERLESS_RUNTIME) {
+    try {
+      if (!fs.existsSync(SEED_DB_DIR)) {
+        fs.mkdirSync(SEED_DB_DIR, { recursive: true });
+      }
+      fs.accessSync(SEED_DB_DIR, fs.constants.W_OK);
+      seedDirWritable = true;
+    } catch {
+      seedDirWritable = false;
+    }
+  }
+  const runtimeDir = seedDirWritable
+    ? SEED_DB_DIR
+    : path.join(os.tmpdir(), 'crypto-earn-go');
+  return {
+    seedDir: SEED_DB_DIR,
+    seedFile: SEED_DB_FILE,
+    dbDir: runtimeDir,
+    dbFile: path.join(runtimeDir, 'database.json'),
+    dbTmpFile: path.join(runtimeDir, 'database.json.tmp'),
+    usingTmpFallback: !seedDirWritable
+  };
+}
+
+const RESOLVED_DB_PATHS = resolveDatabasePaths();
+const DB_DIR = RESOLVED_DB_PATHS.dbDir;
+const DB_FILE = RESOLVED_DB_PATHS.dbFile;
+const DB_TMP_FILE = RESOLVED_DB_PATHS.dbTmpFile;
 const DEFAULT_ADMIN_PASSWORD = '55664411Aa';
 export const VOLUME_VBADGE_THRESHOLD = 200;
 
-const DB_TMP_FILE = path.resolve(DB_DIR, 'database.json.tmp');
+type CloudDbProvider = 'upstash-kv' | 'firebase-rtdb' | 'none';
+
+function resolveCloudDbConfig(): {
+  provider: CloudDbProvider;
+  url: string;
+  token: string;
+  key: string;
+} {
+  const kvUrl = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+  const kvToken = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  const dbKey = (process.env.CEG_CLOUD_DB_KEY || 'ceg:database:v1').trim();
+  if (kvUrl && kvToken) {
+    return { provider: 'upstash-kv', url: kvUrl, token: kvToken, key: dbKey };
+  }
+
+  const firebaseUrl = (process.env.FIREBASE_DATABASE_URL || '').trim().replace(/\/+$/, '');
+  const firebaseSecret = (process.env.FIREBASE_DATABASE_SECRET || '').trim();
+  if (firebaseUrl) {
+    return { provider: 'firebase-rtdb', url: firebaseUrl, token: firebaseSecret, key: 'ceg_database_v1' };
+  }
+
+  return { provider: 'none', url: '', token: '', key: dbKey };
+}
 
 export interface DatabaseSchema {
   users: User[];
@@ -920,6 +980,10 @@ class DatabaseManager {
   private writeInFlight = false;
   private writePending = false;
   private isDirty = false;
+  private hydrationPromise: Promise<void> | null = null;
+  private cloudHydrated = false;
+  private lastCloudSyncAt = 0;
+  private lastPersistError: string | null = null;
 
   constructor() {
     this.ensureDirExists();
@@ -932,14 +996,20 @@ class DatabaseManager {
         this.flushSync();
       };
       process.once('beforeExit', flushOnExit);
-      process.once('SIGINT', () => {
-        this.flushSync();
-        process.exit(0);
-      });
-      process.once('SIGTERM', () => {
-        this.flushSync();
-        process.exit(0);
-      });
+      if (!IS_SERVERLESS_RUNTIME) {
+        process.once('SIGINT', () => {
+          this.flushSync();
+          process.exit(0);
+        });
+        process.once('SIGTERM', () => {
+          this.flushSync();
+          process.exit(0);
+        });
+      }
+    }
+
+    if (!IS_SERVERLESS_RUNTIME && resolveCloudDbConfig().provider !== 'none') {
+      void this.ensureHydrated();
     }
   }
 
@@ -1117,13 +1187,28 @@ class DatabaseManager {
     }
   }
 
-  private loadData(): DatabaseSchema {
-    try {
-      if (fs.existsSync(DB_FILE)) {
-        const fileContent = fs.readFileSync(DB_FILE, 'utf-8');
-        const parsed = JSON.parse(fileContent);
-        // Make sure all required fields exist
-        return {
+  private readDatabaseFileFromDisk(): any | null {
+    const candidateFiles = RESOLVED_DB_PATHS.usingTmpFallback
+      ? [DB_FILE, SEED_DB_FILE]
+      : [DB_FILE];
+
+    for (const filePath of candidateFiles) {
+      try {
+        if (fs.existsSync(filePath)) {
+          const fileContent = fs.readFileSync(filePath, 'utf-8');
+          if (fileContent.trim()) {
+            return JSON.parse(fileContent);
+          }
+        }
+      } catch (err) {
+        console.error(`Error reading database file (${filePath}):`, err);
+      }
+    }
+    return null;
+  }
+
+  private normalizeLoadedData(parsed: any): DatabaseSchema {
+    return {
           users: (parsed.users || INITIAL_USERS).map((u: any) => {
             const { phone: _removedPhone, ...restUser } = u;
             const isVerified = u.isVerified !== undefined ? Boolean(u.isVerified) : u.id === 'CEG-882941';
@@ -1359,7 +1444,18 @@ class DatabaseManager {
             parsed.userPasswordHashes && typeof parsed.userPasswordHashes === 'object'
               ? parsed.userPasswordHashes
               : {}
-        };
+    };
+  }
+
+  private loadData(): DatabaseSchema {
+    try {
+      const parsed = this.readDatabaseFileFromDisk();
+      if (parsed && typeof parsed === 'object') {
+        const normalized = this.normalizeLoadedData(parsed);
+        if (RESOLVED_DB_PATHS.usingTmpFallback && !fs.existsSync(DB_FILE)) {
+          this.saveDataSync(normalized);
+        }
+        return normalized;
       }
     } catch (e) {
       console.error('Error loading database file, falling back to seed data:', e);
@@ -1399,6 +1495,167 @@ class DatabaseManager {
     return initialData;
   }
 
+  private async fetchCloudSnapshot(): Promise<any | null> {
+    const cfg = resolveCloudDbConfig();
+    if (cfg.provider === 'none') return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      if (cfg.provider === 'upstash-kv') {
+        const res = await fetch(`${cfg.url}/get/${encodeURIComponent(cfg.key)}`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${cfg.token}` },
+          signal: controller.signal
+        });
+        if (!res.ok) {
+          throw new Error(`KV read failed with HTTP ${res.status}`);
+        }
+        const json: any = await res.json();
+        if (!json || json.result === null || json.result === undefined) {
+          return null;
+        }
+        return typeof json.result === 'string' ? JSON.parse(json.result) : json.result;
+      }
+
+      if (cfg.provider === 'firebase-rtdb') {
+        const authQuery = cfg.token ? `?auth=${encodeURIComponent(cfg.token)}` : '';
+        const res = await fetch(`${cfg.url}/${cfg.key}.json${authQuery}`, {
+          method: 'GET',
+          signal: controller.signal
+        });
+        if (!res.ok) {
+          throw new Error(`Firebase RTDB read failed with HTTP ${res.status}`);
+        }
+        const json: any = await res.json();
+        if (!json) return null;
+        if (typeof json.payload === 'string') {
+          return JSON.parse(json.payload);
+        }
+        return json;
+      }
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async pushCloudSnapshot(payloadJson: string): Promise<void> {
+    const cfg = resolveCloudDbConfig();
+    if (cfg.provider === 'none') return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      if (cfg.provider === 'upstash-kv') {
+        const res = await fetch(cfg.url, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfg.token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(['SET', cfg.key, payloadJson]),
+          signal: controller.signal
+        });
+        if (!res.ok) {
+          throw new Error(`KV write failed with HTTP ${res.status}`);
+        }
+        this.lastCloudSyncAt = Date.now();
+        this.lastPersistError = null;
+        return;
+      }
+
+      if (cfg.provider === 'firebase-rtdb') {
+        const authQuery = cfg.token ? `?auth=${encodeURIComponent(cfg.token)}` : '';
+        const res = await fetch(`${cfg.url}/${cfg.key}.json${authQuery}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            payload: payloadJson,
+            updatedAt: new Date().toISOString()
+          }),
+          signal: controller.signal
+        });
+        if (!res.ok) {
+          throw new Error(`Firebase RTDB write failed with HTTP ${res.status}`);
+        }
+        this.lastCloudSyncAt = Date.now();
+        this.lastPersistError = null;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  public async ensureHydrated(forceRefresh = false): Promise<void> {
+    const cfg = resolveCloudDbConfig();
+    if (cfg.provider === 'none') {
+      return;
+    }
+    if (this.isDirty) {
+      return;
+    }
+    const freshnessWindowMs = IS_SERVERLESS_RUNTIME ? 1500 : 15000;
+    if (!forceRefresh && this.cloudHydrated && Date.now() - this.lastCloudSyncAt < freshnessWindowMs) {
+      return;
+    }
+    if (this.hydrationPromise) {
+      return this.hydrationPromise;
+    }
+
+    this.hydrationPromise = (async () => {
+      try {
+        const remoteParsed = await this.fetchCloudSnapshot();
+        if (remoteParsed && typeof remoteParsed === 'object' && Array.isArray(remoteParsed.users)) {
+          this.data = this.normalizeLoadedData(remoteParsed);
+          this.rebuildIndexes();
+          this.syncAllUsersVolumeVBadge();
+          this.ensureDirExists();
+          const payload = JSON.stringify(this.data);
+          await fs.promises.writeFile(DB_TMP_FILE, payload, 'utf-8');
+          await fs.promises.rename(DB_TMP_FILE, DB_FILE);
+          this.isDirty = false;
+        } else if (!this.cloudHydrated) {
+          await this.pushCloudSnapshot(JSON.stringify(this.data));
+        }
+        this.cloudHydrated = true;
+        this.lastCloudSyncAt = Date.now();
+        this.lastPersistError = null;
+      } catch (err: any) {
+        this.lastPersistError = err?.message || 'Cloud DB sync error';
+        console.error('[Database Cloud Hydration Warning]:', this.lastPersistError);
+      } finally {
+        this.hydrationPromise = null;
+      }
+    })();
+
+    return this.hydrationPromise;
+  }
+
+  public shouldFlushSynchronously(): boolean {
+    return IS_SERVERLESS_RUNTIME || resolveCloudDbConfig().provider !== 'none';
+  }
+
+  public getStorageDiagnostics() {
+    const cfg = resolveCloudDbConfig();
+    return {
+      runtime: IS_SERVERLESS_RUNTIME ? 'serverless' : 'node',
+      storageMode: cfg.provider !== 'none'
+        ? cfg.provider
+        : RESOLVED_DB_PATHS.usingTmpFallback
+          ? 'ephemeral-tmp'
+          : 'local-disk',
+      cloudProvider: cfg.provider,
+      cloudConfigured: cfg.provider !== 'none',
+      cloudHydrated: this.cloudHydrated,
+      usingTmpFallback: RESOLVED_DB_PATHS.usingTmpFallback,
+      writable: true,
+      usersCount: this.data.users.length,
+      lastCloudSyncAt: this.lastCloudSyncAt ? new Date(this.lastCloudSyncAt).toISOString() : null,
+      lastPersistError: this.lastPersistError
+    };
+  }
+
   private saveDataSync(data: DatabaseSchema) {
     try {
       this.ensureDirExists();
@@ -1406,7 +1663,8 @@ class DatabaseManager {
       fs.writeFileSync(DB_TMP_FILE, payload, 'utf-8');
       fs.renameSync(DB_TMP_FILE, DB_FILE);
       this.isDirty = false;
-    } catch (e) {
+    } catch (e: any) {
+      this.lastPersistError = e?.message || 'Failed to persist database file';
       console.error('Failed to persist database file:', e);
     }
   }
@@ -1421,6 +1679,21 @@ class DatabaseManager {
     }
   }
 
+  public async flushNow(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (this.writeInFlight) {
+      this.writePending = true;
+    }
+    const hadDirty = this.isDirty;
+    await this.flushAsync();
+    if (!hadDirty && resolveCloudDbConfig().provider !== 'none' && !this.cloudHydrated) {
+      await this.ensureHydrated();
+    }
+  }
+
   private async flushAsync() {
     if (this.writeInFlight) {
       this.writePending = true;
@@ -1431,11 +1704,16 @@ class DatabaseManager {
       while (this.isDirty || this.writePending) {
         this.writePending = false;
         this.isDirty = false;
+        this.ensureDirExists();
         const payload = JSON.stringify(this.data);
         await fs.promises.writeFile(DB_TMP_FILE, payload, 'utf-8');
         await fs.promises.rename(DB_TMP_FILE, DB_FILE);
+        if (resolveCloudDbConfig().provider !== 'none') {
+          await this.pushCloudSnapshot(payload);
+        }
       }
-    } catch (e) {
+    } catch (e: any) {
+      this.lastPersistError = e?.message || 'Async database persistence error';
       console.error('Failed to asynchronously persist database file:', e);
     } finally {
       this.writeInFlight = false;
