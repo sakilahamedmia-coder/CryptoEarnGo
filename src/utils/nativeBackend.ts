@@ -373,13 +373,13 @@ function createSeedData(): NativeDatabaseSchema {
         name: 'Alex Morgan',
         email: 'demo@cryptoearngo.com',
         avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
-        balance: 48.5,
-        totalEarned: 63.5,
-        totalDeposited: 50.0,
-        totalWithdrawn: 15.0,
+        balance: 0,
+        totalEarned: 0,
+        totalDeposited: 0,
+        totalWithdrawn: 0,
         referralCode: 'CEG882',
-        referralEarnings: 8.5,
-        referralCount: 3,
+        referralEarnings: 0,
+        referralCount: 0,
         status: 'active',
         isVerified: true,
         paymentBadges: ['bkash', 'nagad', 'crypto', 'binance'],
@@ -391,52 +391,13 @@ function createSeedData(): NativeDatabaseSchema {
         lastLoginAt: new Date(now).toISOString()
       },
       {
-        id: 'CEG-109432',
-        name: 'Sarah Connor',
-        email: 'sarah.k@cryptoearngo.com',
-        avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=200&q=80',
-        balance: 14.2,
-        totalEarned: 14.2,
-        totalDeposited: 20.0,
-        totalWithdrawn: 5.8,
-        referralCode: 'CEG109',
-        referredBy: 'CEG-882941',
-        referralEarnings: 2.0,
-        referralCount: 1,
-        status: 'active',
-        isVerified: false,
-        notificationPrefs: { pushEnabled: true },
-        role: 'user',
-        createdAt: new Date(now - 86400000 * 6).toISOString(),
-        lastLoginAt: new Date(now - 86400000).toISOString()
-      },
-      {
-        id: 'CEG-994102',
-        name: 'Suspicious Trader',
-        email: 'badactor@cryptoearngo.com',
-        avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?auto=format&fit=crop&w=200&q=80',
-        balance: 0,
-        totalEarned: 0,
-        totalDeposited: 0,
-        totalWithdrawn: 0,
-        referralCode: 'CEG994',
-        referralEarnings: 0,
-        referralCount: 0,
-        status: 'banned',
-        banReason: 'Submitting forged transaction hashes and duplicate accounts.',
-        notificationPrefs: { pushEnabled: true },
-        role: 'user',
-        createdAt: new Date(now - 86400000 * 8).toISOString(),
-        lastLoginAt: new Date(now - 86400000 * 2).toISOString()
-      },
-      {
         id: 'CEG-587823',
         name: 'Robiul Islam',
         email: 'robm15394@gmail.com',
         avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
         country: 'BD',
-        balance: 1.0,
-        totalEarned: 1.0,
+        balance: 0,
+        totalEarned: 0,
         totalDeposited: 0,
         totalWithdrawn: 0,
         referralCode: 'CEGKSHCY',
@@ -455,7 +416,6 @@ function createSeedData(): NativeDatabaseSchema {
     ],
     userPasswords: {
       'demo@cryptoearngo.com': 'password123',
-      'sarah.k@cryptoearngo.com': 'password123',
       'robm15394@gmail.com': 'Skakash1521'
     },
     products: [
@@ -545,278 +505,12 @@ function createSeedData(): NativeDatabaseSchema {
         createdAt: new Date(now - 86400000).toISOString()
       }
     ],
-    orders: [
-      {
-        id: 'ord-101',
-        userId: 'CEG-882941',
-        userEmail: 'demo@cryptoearngo.com',
-        productId: 'prod-2',
-        productTitle: 'Crypto Trading Mastercourse & VIP Signals',
-        productPrice: 15,
-        dailyRewardAmount: 0.75,
-        durationDays: 30,
-        daysClaimed: 0,
-        totalEarnedFromOrder: 0,
-        expiresAt: new Date(now + 86400000 * 23).toISOString(),
-        status: 'completed',
-        createdAt: new Date(now - 86400000 * 7).toISOString()
-      }
-    ],
-    deposits: [
-      {
-        id: 'dep-101',
-        userId: 'CEG-882941',
-        userName: 'Alex Morgan',
-        userEmail: 'demo@cryptoearngo.com',
-        amount: 50,
-        amountBdt: 6000,
-        bdtRate: 120,
-        txHash: '0x3a9b1c7849f283d8e901bca293847fec0912ab84736291bcde09283746a5b1c2',
-        network: 'USDT BEP-20',
-        walletAddress: '0x71C8A3297a760bF1c0678F45a1fA723c3B08bF49',
-        status: 'approved',
-        notes: 'Verified on BSC Explorer block #34891022',
-        createdAt: new Date(now - 86400000 * 9).toISOString(),
-        processedAt: new Date(now - 86400000 * 9 + 600000).toISOString()
-      },
-      {
-        id: 'dep-102',
-        userId: 'CEG-109432',
-        userName: 'Sarah Connor',
-        userEmail: 'sarah.k@cryptoearngo.com',
-        amount: 20,
-        amountBdt: 2400,
-        bdtRate: 120,
-        txHash: '0x88f12a938c4b7210984de28a19234bbcf90827361a72093846152019bca84729',
-        network: 'USDT BEP-20',
-        walletAddress: '0x71C8A3297a760bF1c0678F45a1fA723c3B08bF49',
-        status: 'approved',
-        notes: 'Approved instantly via BEP-20 scanner',
-        createdAt: new Date(now - 86400000 * 5).toISOString(),
-        processedAt: new Date(now - 86400000 * 5 + 300000).toISOString()
-      },
-      {
-        id: 'dep-bd-101',
-        userId: 'CEG-109432',
-        userName: 'Sarah Connor',
-        userEmail: 'sarah.k@cryptoearngo.com',
-        amount: 25,
-        amountBdt: 3000,
-        bdtRate: 120,
-        txHash: 'BKS9F28K1Q',
-        network: 'bKash',
-        walletAddress: '01711000111',
-        status: 'approved',
-        notes: 'Verified bKash TrxID · $25.00 USDT (৳3,000 BDT)',
-        createdAt: new Date(now - 3600000 * 6).toISOString(),
-        processedAt: new Date(now - 3600000 * 5.8).toISOString()
-      },
-      {
-        id: 'dep-bd-102',
-        userId: 'CEG-109432',
-        userName: 'Sarah Connor',
-        userEmail: 'sarah.k@cryptoearngo.com',
-        amount: 15,
-        amountBdt: 1800,
-        bdtRate: 120,
-        txHash: 'NGD7M43P8X',
-        network: 'Nagad',
-        walletAddress: '01811000222',
-        status: 'pending',
-        notes: 'Submitted via Nagad — $15.00 USDT (৳1,800 BDT). Waiting for admin approval.',
-        createdAt: new Date(now - 1800000).toISOString()
-      },
-      {
-        id: 'dep-103',
-        userId: 'CEG-882941',
-        userName: 'Alex Morgan',
-        userEmail: 'demo@cryptoearngo.com',
-        amount: 25,
-        amountBdt: 3000,
-        bdtRate: 120,
-        txHash: '0xbc940283746a5b1c23a9b1c7849f283d8e901bca293847fec0912ab84736291a',
-        network: 'USDT BEP-20',
-        walletAddress: '0x71C8A3297a760bF1c0678F45a1fA723c3B08bF49',
-        status: 'pending',
-        notes: 'Awaiting admin verification',
-        createdAt: new Date(now - 3600000 * 2).toISOString()
-      }
-    ],
-    withdrawals: [
-      {
-        id: 'wth-201',
-        userId: 'CEG-882941',
-        userName: 'Alex Morgan',
-        userEmail: 'demo@cryptoearngo.com',
-        amount: 15,
-        network: 'USDT BEP-20',
-        toAddress: '0x99A46b1E834a36283C0123984E019bA0294Cbe01',
-        fee: 0.15,
-        finalAmount: 14.85,
-        status: 'approved',
-        txHash: '0x6e284910bca93847fec0912ab84736291bcde09283746a5b1c23a9b1c7849f28',
-        notes: 'Processed successfully to user external BEP-20 wallet',
-        createdAt: new Date(now - 86400000 * 4).toISOString(),
-        processedAt: new Date(now - 86400000 * 4 + 1800000).toISOString()
-      },
-      {
-        id: 'wth-bd-201',
-        userId: 'CEG-109432',
-        userName: 'Sarah Connor',
-        userEmail: 'sarah.k@cryptoearngo.com',
-        amount: 10,
-        network: 'Rocket',
-        methodId: 'ROCKET',
-        toAddress: '019110003334',
-        fee: 0.2,
-        finalAmount: 9.8,
-        currency: 'BDT',
-        amountBdt: 1200,
-        feeBdt: 24,
-        finalAmountBdt: 1176,
-        feePercent: 2,
-        bdtRate: 120,
-        status: 'approved',
-        txHash: 'RKT-94K2P1',
-        notes: 'Sent ৳1176.00 BDT via Rocket to 019110003334.',
-        createdAt: new Date(now - 3600000 * 5).toISOString(),
-        processedAt: new Date(now - 3600000 * 4.5).toISOString()
-      },
-      {
-        id: 'wth-bd-202',
-        userId: 'CEG-109432',
-        userName: 'Sarah Connor',
-        userEmail: 'sarah.k@cryptoearngo.com',
-        amount: 5,
-        network: 'Upay',
-        methodId: 'UPAY',
-        toAddress: '01611000444',
-        fee: 0.1,
-        finalAmount: 4.9,
-        currency: 'BDT',
-        amountBdt: 600,
-        feeBdt: 12,
-        finalAmountBdt: 588,
-        feePercent: 2,
-        bdtRate: 120,
-        status: 'pending',
-        notes: 'Upay payout: ৳588.00 BDT net. Awaiting Admin release.',
-        createdAt: new Date(now - 2400000).toISOString()
-      },
-      {
-        id: 'wth-202',
-        userId: 'CEG-109432',
-        userName: 'Sarah Connor',
-        userEmail: 'sarah.k@cryptoearngo.com',
-        amount: 6,
-        network: 'USDT BEP-20',
-        toAddress: '0x22cB18a892bA49821730B247a329F640274Ab893',
-        fee: 0.2,
-        finalAmount: 5.8,
-        status: 'pending',
-        notes: 'Waiting for Admin approval queue',
-        createdAt: new Date(now - 3600000 * 3).toISOString()
-      }
-    ],
-    transactions: [
-      {
-        id: 'tx-1',
-        userId: 'CEG-882941',
-        type: 'deposit',
-        amount: 50,
-        balanceAfter: 50,
-        description: 'Deposit approved (USDT BEP-20)',
-        status: 'completed',
-        referenceId: 'dep-101',
-        createdAt: new Date(now - 86400000 * 9).toISOString()
-      },
-      {
-        id: 'tx-2',
-        userId: 'CEG-882941',
-        type: 'purchase',
-        amount: -15,
-        balanceAfter: 35,
-        description: 'Purchased "Crypto Trading Mastercourse & VIP Signals"',
-        status: 'completed',
-        referenceId: 'ord-101',
-        createdAt: new Date(now - 86400000 * 7).toISOString()
-      },
-      {
-        id: 'tx-3',
-        userId: 'CEG-882941',
-        type: 'referral_commission',
-        amount: 2.0,
-        balanceAfter: 37,
-        description: '10% Referral Commission from Sarah Connor (CEG-109432)',
-        status: 'completed',
-        createdAt: new Date(now - 86400000 * 5).toISOString()
-      },
-      {
-        id: 'tx-4',
-        userId: 'CEG-882941',
-        type: 'reward_claim',
-        amount: 0.25,
-        balanceAfter: 37.25,
-        description: 'Claimed Hourly Energy Reward',
-        status: 'completed',
-        referenceId: 'task-hourly',
-        createdAt: new Date(now - 86400000 * 4 - 3600000).toISOString()
-      },
-      {
-        id: 'tx-5',
-        userId: 'CEG-882941',
-        type: 'withdrawal',
-        amount: -15,
-        balanceAfter: 22.25,
-        description: 'Withdrawal to 0x99A4...be01 (USDT BEP-20)',
-        status: 'completed',
-        referenceId: 'wth-201',
-        createdAt: new Date(now - 86400000 * 4).toISOString()
-      },
-      {
-        id: 'tx-6',
-        userId: 'CEG-882941',
-        type: 'reward_claim',
-        amount: 0.5,
-        balanceAfter: 22.75,
-        description: 'Daily Check-in Reward',
-        status: 'completed',
-        referenceId: 'task-daily',
-        createdAt: new Date(now - 86400000 * 2).toISOString()
-      },
-      {
-        id: 'tx-7',
-        userId: 'CEG-882941',
-        type: 'deposit',
-        amount: 25.75,
-        balanceAfter: 48.5,
-        description: 'Deposit approved (USDT BEP-20)',
-        status: 'completed',
-        createdAt: new Date(now - 86400000).toISOString()
-      }
-    ],
-    referrals: [
-      {
-        id: 'ref-1',
-        referrerId: 'CEG-882941',
-        referredUserId: 'CEG-109432',
-        referredUserName: 'Sarah Connor',
-        commissionEarned: 2.0,
-        firstTaskCompleted: false,
-        firstTaskBonusEarned: 0,
-        createdAt: new Date(now - 86400000 * 6).toISOString()
-      }
-    ],
-    claims: [
-      {
-        id: 'clm-2',
-        userId: 'CEG-882941',
-        taskId: 'daily-claim',
-        taskTitle: 'Daily Claim Bonus',
-        rewardAmount: 0.5,
-        claimedAt: new Date(now - 86400000).toISOString()
-      }
-    ],
+    orders: [],
+    deposits: [],
+    withdrawals: [],
+    transactions: [],
+    referrals: [],
+    claims: [],
     banners: [
       {
         id: 'ban-1',
@@ -977,7 +671,28 @@ class NativeBackendEngine {
           return {
             ...seed,
             ...parsed,
-            users: mergedUsers,
+            users: mergedUsers
+              .filter(
+                (u) =>
+                  u?.id &&
+                  !['CEG-109432', 'CEG-994102', 'CEG-899659', 'CEG-751334', 'CEG-847918', 'CEG-520708', 'CEG-389433'].includes(u.id) &&
+                  !String(u.email || '').toLowerCase().startsWith('smoketest_')
+              )
+              .map((u) => {
+                if (u.id === 'CEG-882941' && (Number(u.balance) === 2507.55 || Number(u.totalDeposited) === 250)) {
+                  return {
+                    ...u,
+                    balance: 0,
+                    totalEarned: 0,
+                    totalDeposited: 0,
+                    totalWithdrawn: 0,
+                    referralEarnings: 0,
+                    totalTransactionVolume: 0,
+                    hasVolumeVBadge: false
+                  };
+                }
+                return u;
+              }),
             userPasswords: {
               ...seed.userPasswords,
               ...(parsed.userPasswords || {})
@@ -985,30 +700,21 @@ class NativeBackendEngine {
             adminTokens: Array.isArray(parsed.adminTokens) ? parsed.adminTokens : [],
             adminTokenOwners: parsed.adminTokenOwners || {},
             revokedAdminJtis: Array.isArray(parsed.revokedAdminJtis) ? parsed.revokedAdminJtis.slice(-100) : [],
-            deposits: (() => {
-              const list: DepositRequest[] = Array.isArray(parsed.deposits) ? [...parsed.deposits] : [...seed.deposits];
-              const hasBdDep = list.some((d) => /bkash|nagad|rocket|upay/i.test(String(d.network || '')));
-              if (!hasBdDep) {
-                for (const seedDep of seed.deposits.filter((d) => d.id.startsWith('dep-bd-'))) {
-                  if (!list.some((d) => d.id === seedDep.id)) {
-                    list.unshift({ ...seedDep });
-                  }
-                }
-              }
-              return list;
-            })(),
-            withdrawals: (() => {
-              const list: WithdrawalRequest[] = Array.isArray(parsed.withdrawals) ? [...parsed.withdrawals] : [...seed.withdrawals];
-              const hasBdWth = list.some((w) => /bkash|nagad|rocket|upay/i.test(String(w.network || w.methodId || '')));
-              if (!hasBdWth) {
-                for (const seedWth of seed.withdrawals.filter((w) => w.id.startsWith('wth-bd-'))) {
-                  if (!list.some((w) => w.id === seedWth.id)) {
-                    list.unshift({ ...seedWth });
-                  }
-                }
-              }
-              return list;
-            })(),
+            deposits: (Array.isArray(parsed.deposits) ? parsed.deposits : []).filter(
+              (d: any) => d?.id && !['dep-101', 'dep-102', 'dep-103', 'dep-bd-101', 'dep-bd-102', 'dep-1795340798922', 'dep-mxcsbuzv-6a27283c'].includes(d.id)
+            ),
+            withdrawals: (Array.isArray(parsed.withdrawals) ? parsed.withdrawals : []).filter(
+              (w: any) => w?.id && !['wth-201', 'wth-202', 'wth-bd-201', 'wth-bd-202', 'wth-mxcsbv1c-f08d14f2', 'wth-mxcsbv0y-939041ed'].includes(w.id)
+            ),
+            orders: (Array.isArray(parsed.orders) ? parsed.orders : []).filter(
+              (o: any) => o?.id && !['ord-101', 'ord-1794415822190', 'ord-1794416349653'].includes(o.id)
+            ),
+            transactions: (Array.isArray(parsed.transactions) ? parsed.transactions : []).filter(
+              (t: any) => t?.id && !['tx-1', 'tx-2', 'tx-3', 'tx-4', 'tx-5', 'tx-6', 'tx-7'].includes(t.id) && !String(t.id).startsWith('tx-test-')
+            ),
+            claims: (Array.isArray(parsed.claims) ? parsed.claims : []).filter(
+              (c: any) => c?.id && !['clm-2'].includes(c.id)
+            ),
             products: (Array.isArray(parsed.products) ? parsed.products : seed.products).map((p: any) => {
               const legacyTitles = new Set([
                 'Antminer Cloud Hashrate 10TH/s',
@@ -1789,7 +1495,7 @@ class NativeBackendEngine {
           password: rawPassword,
           referredByCode: referralCode
         });
-        return json({ success: true, user });
+        return json({ success: true, user, userSessionToken: `ceg_usr_local_${user.id}` });
       }
 
       // AUTH: LOGIN
@@ -1826,7 +1532,7 @@ class NativeBackendEngine {
         }
         user.lastLoginAt = new Date().toISOString();
         this.save();
-        return json({ success: true, user });
+        return json({ success: true, user, userSessionToken: `ceg_usr_local_${user.id}` });
       }
 
       // AUTH: GOOGLE SIGN-IN
@@ -1877,7 +1583,7 @@ class NativeBackendEngine {
             403
           );
         }
-        return json({ success: true, user });
+        return json({ success: true, user, userSessionToken: `ceg_usr_local_${user.id}` });
       }
 
       // AUTH: ADMIN LOGIN
@@ -2037,6 +1743,7 @@ class NativeBackendEngine {
         this.syncUserVolumeVBadge(user, false);
         return json({
           user,
+          userSessionToken: `ceg_usr_local_${user.id}`,
           orders: this.data.orders.filter((o) => o.userId === user.id),
           sellerOrders:
             user.isVerified && user.status === 'active'
@@ -2130,7 +1837,7 @@ class NativeBackendEngine {
         const user = this.getUserById(userId);
         if (!user) return json({ error: 'User not found' }, 404);
         if (method === 'GET') {
-          return json({ user });
+          return json({ user, userSessionToken: `ceg_usr_local_${user.id}` });
         }
         if (method === 'PUT') {
           const { name, avatar, country, paymentBadges, whatsappNumber, telegramLink } = body || {};

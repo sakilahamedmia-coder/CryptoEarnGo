@@ -43,17 +43,17 @@ export const DIRTY_DOZEN_PAYLOADS: DirtyDozenCase[] = [
   },
   {
     id: 4,
-    name: 'Cross-user PII read',
-    collection: 'user_private/victimUid',
+    name: 'Cross-user PII and deposit read',
+    collection: 'deposits/dep_other_user',
     operation: 'get',
     expected: 'PERMISSION_DENIED',
-    enforcedByRule: 'isOwner(uid) || isAdmin()',
+    enforcedByRule: '(isVerifiedUser() && existing().uid == request.auth.uid) || isAdmin()',
     payload: { requesterUid: 'attackerUid' }
   },
   {
     id: 5,
-    name: 'Unscoped user_private list query',
-    collection: 'user_private',
+    name: 'Unscoped withdrawals list query',
+    collection: 'withdrawals',
     operation: 'list',
     expected: 'PERMISSION_DENIED',
     enforcedByRule: 'isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid)',
@@ -62,7 +62,7 @@ export const DIRTY_DOZEN_PAYLOADS: DirtyDozenCase[] = [
   {
     id: 6,
     name: 'Unverified email spoofing admin email',
-    collection: 'catalog_products/prod1',
+    collection: 'public_settings/global',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
     enforcedByRule: 'request.auth.token.email_verified == true',
@@ -71,29 +71,29 @@ export const DIRTY_DOZEN_PAYLOADS: DirtyDozenCase[] = [
   {
     id: 7,
     name: 'Path variable ID poisoning',
-    collection: 'user_profiles/invalid$id..123',
+    collection: 'public_banners/invalid$id..123',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
     enforcedByRule: "id.matches('^[a-zA-Z0-9_\\\\-]+$')",
-    payload: { uid: 'invalid$id..123' }
+    payload: { id: 'invalid$id..123' }
   },
   {
     id: 8,
-    name: 'Immutable createdAt tampering on update',
-    collection: 'user_profiles/user1',
-    operation: 'update',
+    name: 'Self-approved deposit creation or non-admin approval update',
+    collection: 'deposits/dep1',
+    operation: 'create',
     expected: 'PERMISSION_DENIED',
-    enforcedByRule: 'incoming().createdAt == existing().createdAt',
-    payload: { createdAt: '2020-01-01T00:00:00Z' }
+    enforcedByRule: "incoming().status == 'pending' || isAdmin()",
+    payload: { id: 'dep1', uid: 'user1', status: 'approved', amount: 5000 }
   },
   {
     id: 9,
-    name: 'Terminal order state reopen by buyer',
-    collection: 'user_orders/ord1',
+    name: 'Terminal deposit/order state reopen',
+    collection: 'deposits/dep1',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
-    enforcedByRule: "existing().status == 'processing' || isAdmin()",
-    payload: { status: 'processing' }
+    enforcedByRule: "existing().status == 'pending'",
+    payload: { status: 'pending' }
   },
   {
     id: 10,
@@ -107,7 +107,7 @@ export const DIRTY_DOZEN_PAYLOADS: DirtyDozenCase[] = [
   {
     id: 11,
     name: 'Client-forged createdAt timestamp',
-    collection: 'user_profiles/user1',
+    collection: 'withdrawals/wth1',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
     enforcedByRule: 'incoming().createdAt == request.time',
@@ -115,11 +115,11 @@ export const DIRTY_DOZEN_PAYLOADS: DirtyDozenCase[] = [
   },
   {
     id: 12,
-    name: 'Value poisoning with oversized displayName',
-    collection: 'user_profiles/user1',
+    name: 'Non-admin storefront banner/settings overwrite',
+    collection: 'public_banners/ban1',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
-    enforcedByRule: 'data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80',
-    payload: { displayName: 'A'.repeat(500) }
+    enforcedByRule: 'isAdmin()',
+    payload: { title: 'Injected Banner', imageUrl: 'https://evil.example/a.png' }
   }
 ];

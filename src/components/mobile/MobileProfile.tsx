@@ -957,7 +957,7 @@ export const MobileProfile: React.FC = () => {
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm p-4 space-y-3 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <h3 className="text-xs font-bold text-white uppercase tracking-wider">
-                Select Test User Account
+                Switch Active Account
               </h3>
               <button
                 onClick={() => setShowSwitchModal(false)}

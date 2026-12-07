@@ -76,27 +76,155 @@ service cloud.firestore {
 
     function isValidCatalogProduct(data, productId) {
       return data.keys().hasAll(['id', 'title', 'category', 'price', 'isAvailable', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'title', 'category', 'price', 'isAvailable', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'category', 'image', 'price',
+          'originalPrice', 'deliveryCharge', 'stock', 'isAvailable', 'updatedAt'
+        ]) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == productId &&
         data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1200)) &&
         data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        (!('image' in data) || (data.image is string && data.image.size() <= 800000)) &&
         data.price is number && data.price >= 0 &&
+        (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0)) &&
+        (!('deliveryCharge' in data) || (data.deliveryCharge is number && data.deliveryCharge >= 0)) &&
+        (!('stock' in data) || (data.stock is number && data.stock >= 0)) &&
         data.isAvailable is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicBanner(data, bannerId) {
+      return data.keys().hasAll(['id', 'title', 'imageUrl', 'orderIndex', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'subtitle', 'imageUrl', 'badge', 'linkUrl', 'orderIndex', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == bannerId &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 240)) &&
+        data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 1000 &&
+        (!('badge' in data) || (data.badge is string && data.badge.size() <= 40)) &&
+        (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() <= 300)) &&
+        data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 1000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicVideo(data, videoId) {
+      return data.keys().hasAll(['id', 'title', 'videoUrl', 'orderIndex', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'description', 'videoUrl', 'thumbnail', 'duration', 'orderIndex', 'updatedAt']) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == videoId &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        data.videoUrl is string && data.videoUrl.size() >= 1 && data.videoUrl.size() <= 1000 &&
+        (!('thumbnail' in data) || (data.thumbnail is string && data.thumbnail.size() <= 1000)) &&
+        (!('duration' in data) || (data.duration is string && data.duration.size() <= 20)) &&
+        data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 1000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicSettings(data, settingId) {
+      return data.keys().hasAll(['id', 'bdtExchangeRate', 'withdrawalsEnabled', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'bdtExchangeRate', 'minDeposit', 'minWithdrawalBdt', 'withdrawalFeePercent',
+          'withdrawalsEnabled', 'productDeliveryCharge', 'announcement', 'maintenanceMode',
+          'appVersion', 'apkDownloadUrl', 'apkReleaseNotes', 'forceUpdate',
+          'usdtBep20Address', 'whatsappLink', 'telegramLink', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 && data.id == settingId &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.bdtExchangeRate is number && data.bdtExchangeRate >= 1 && data.bdtExchangeRate <= 10000 &&
+        (!('minDeposit' in data) || (data.minDeposit is number && data.minDeposit >= 0)) &&
+        (!('minWithdrawalBdt' in data) || (data.minWithdrawalBdt is number && data.minWithdrawalBdt >= 1)) &&
+        (!('withdrawalFeePercent' in data) || (data.withdrawalFeePercent is number && data.withdrawalFeePercent >= 0 && data.withdrawalFeePercent <= 50)) &&
+        data.withdrawalsEnabled is bool &&
+        (!('productDeliveryCharge' in data) || (data.productDeliveryCharge is number && data.productDeliveryCharge >= 0)) &&
+        (!('announcement' in data) || (data.announcement is string && data.announcement.size() <= 500)) &&
+        (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
+        (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 40)) &&
+        (!('apkDownloadUrl' in data) || (data.apkDownloadUrl is string && data.apkDownloadUrl.size() <= 1000)) &&
+        (!('apkReleaseNotes' in data) || (data.apkReleaseNotes is string && data.apkReleaseNotes.size() <= 500)) &&
+        (!('forceUpdate' in data) || data.forceUpdate is bool) &&
+        (!('usdtBep20Address' in data) || (data.usdtBep20Address is string && data.usdtBep20Address.size() <= 200)) &&
+        (!('whatsappLink' in data) || (data.whatsappLink is string && data.whatsappLink.size() <= 300)) &&
+        (!('telegramLink' in data) || (data.telegramLink is string && data.telegramLink.size() <= 300)) &&
         data.updatedAt is timestamp;
     }
 
     function isValidUserOrder(data, orderId) {
       return data.keys().hasAll(['id', 'uid', 'productId', 'status', 'quantity', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'uid', 'productId', 'status', 'quantity', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'cegUserId', 'productId', 'productTitle', 'status',
+          'quantity', 'paidAmount', 'paymentMode', 'deliveryCharge', 'dueOnDelivery',
+          'createdAt', 'updatedAt'
+        ]) &&
         data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == orderId &&
         data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (!('cegUserId' in data) || (data.cegUserId is string && data.cegUserId.size() <= 32)) &&
         data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
         data.productId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (!('productTitle' in data) || (data.productTitle is string && data.productTitle.size() <= 140)) &&
         data.status in ['processing', 'completed', 'cancelled'] &&
         data.quantity is number && data.quantity >= 1 && data.quantity <= 100 &&
+        (!('paidAmount' in data) || (data.paidAmount is number && data.paidAmount >= 0)) &&
+        (!('paymentMode' in data) || data.paymentMode in ['full', 'delivery_only']) &&
+        (!('deliveryCharge' in data) || (data.deliveryCharge is number && data.deliveryCharge >= 0)) &&
+        (!('dueOnDelivery' in data) || (data.dueOnDelivery is number && data.dueOnDelivery >= 0)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDepositRecord(data, depositId) {
+      return data.keys().hasAll(['id', 'uid', 'cegUserId', 'userName', 'amount', 'txHash', 'network', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'cegUserId', 'userName', 'amount', 'amountBdt', 'bdtRate',
+          'txHash', 'network', 'walletAddress', 'status', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == depositId &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.cegUserId is string && data.cegUserId.size() >= 3 && data.cegUserId.size() <= 32 &&
+        data.cegUserId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+        (!('amountBdt' in data) || (data.amountBdt is number && data.amountBdt >= 0)) &&
+        (!('bdtRate' in data) || (data.bdtRate is number && data.bdtRate >= 1)) &&
+        data.txHash is string && data.txHash.size() >= 2 && data.txHash.size() <= 200 &&
+        data.network is string && data.network.size() >= 1 && data.network.size() <= 64 &&
+        (!('walletAddress' in data) || (data.walletAddress is string && data.walletAddress.size() <= 200)) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWithdrawalRecord(data, withdrawalId) {
+      return data.keys().hasAll(['id', 'uid', 'cegUserId', 'userName', 'amount', 'toAddress', 'network', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'cegUserId', 'userName', 'amount', 'amountBdt', 'bdtRate',
+          'feeBdt', 'finalAmountBdt', 'toAddress', 'network', 'methodId', 'txHash',
+          'status', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == withdrawalId &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.cegUserId is string && data.cegUserId.size() >= 3 && data.cegUserId.size() <= 32 &&
+        data.cegUserId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+        (!('amountBdt' in data) || (data.amountBdt is number && data.amountBdt >= 0)) &&
+        (!('bdtRate' in data) || (data.bdtRate is number && data.bdtRate >= 1)) &&
+        (!('feeBdt' in data) || (data.feeBdt is number && data.feeBdt >= 0)) &&
+        (!('finalAmountBdt' in data) || (data.finalAmountBdt is number && data.finalAmountBdt >= 0)) &&
+        data.toAddress is string && data.toAddress.size() >= 4 && data.toAddress.size() <= 120 &&
+        data.network is string && data.network.size() >= 1 && data.network.size() <= 64 &&
+        (!('methodId' in data) || (data.methodId is string && data.methodId.size() <= 32)) &&
+        (!('txHash' in data) || (data.txHash is string && data.txHash.size() <= 200)) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -106,7 +234,7 @@ service cloud.firestore {
       allow get: if true;
     }
 
-    // Public Storefront Catalog (non-PII)
+    // Public Storefront Catalog (non-PII, Admin-managed)
     match /catalog_products/{productId} {
       allow get: if isValidId(productId);
       allow list: if true;
@@ -120,6 +248,54 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // Live Public Home Banners (non-PII, Admin-managed)
+    match /public_banners/{bannerId} {
+      allow get: if isValidId(bannerId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(bannerId) &&
+        isValidPublicBanner(incoming(), bannerId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(bannerId) &&
+        isValidPublicBanner(incoming(), bannerId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(bannerId);
+    }
+
+    // Live Public Video Guides (non-PII, Admin-managed)
+    match /public_videos/{videoId} {
+      allow get: if isValidId(videoId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(videoId) &&
+        isValidPublicVideo(incoming(), videoId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(videoId) &&
+        isValidPublicVideo(incoming(), videoId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(videoId);
+    }
+
+    // Live Public App Settings (non-PII, Admin-managed)
+    match /public_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(settingId) &&
+        isValidPublicSettings(incoming(), settingId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(settingId) &&
+        isValidPublicSettings(incoming(), settingId) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(settingId);
     }
 
     // Authenticated User Display Profiles (PII-free)
@@ -214,16 +390,64 @@ service cloud.firestore {
         incoming().productId == existing().productId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
+        existing().status == 'processing' &&
         (
           isAdmin() ||
           (
             existing().uid == request.auth.uid &&
-            existing().status == 'processing' &&
             incoming().status == 'cancelled' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // User Deposits (verified owner submit pending only; Admin approve/reject with terminal lock)
+    match /deposits/{depositId} {
+      allow get: if isValidId(depositId) && ((isVerifiedUser() && existing().uid == request.auth.uid) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(depositId) &&
+        isValidDepositRecord(incoming(), depositId) &&
+        (
+          isAdmin() ||
+          (incoming().uid == request.auth.uid && incoming().status == 'pending')
+        ) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(depositId) &&
+        isValidDepositRecord(incoming(), depositId) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status == 'pending';
+      allow delete: if isAdmin() && isValidId(depositId);
+    }
+
+    // User Withdrawals (verified owner submit pending only; Admin approve/reject with terminal lock)
+    match /withdrawals/{withdrawalId} {
+      allow get: if isValidId(withdrawalId) && ((isVerifiedUser() && existing().uid == request.auth.uid) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(withdrawalId) &&
+        isValidWithdrawalRecord(incoming(), withdrawalId) &&
+        (
+          isAdmin() ||
+          (incoming().uid == request.auth.uid && incoming().status == 'pending')
+        ) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(withdrawalId) &&
+        isValidWithdrawalRecord(incoming(), withdrawalId) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status == 'pending';
+      allow delete: if isAdmin() && isValidId(withdrawalId);
     }
   }
 }

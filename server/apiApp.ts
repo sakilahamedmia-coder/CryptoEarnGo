@@ -146,7 +146,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, x-admin-token, x-user-id, x-webhook-secret'
+      'Content-Type, Authorization, x-admin-token, x-user-id, x-user-session, x-webhook-secret'
     );
     if (req.method === 'OPTIONS') {
       return res.sendStatus(204);
@@ -164,6 +164,14 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         await db.ensureHydrated();
       } catch (err) {
         console.error('[API Hydration Middleware Warning]:', err);
+      }
+      const userSessionHeader = req.headers['x-user-session'];
+      if (typeof userSessionHeader === 'string' && userSessionHeader.trim()) {
+        try {
+          db.ensureUserFromSessionToken(userSessionHeader.trim());
+        } catch {
+          // ignore malformed optional user session header
+        }
       }
     }
 
@@ -429,7 +437,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       });
       db.setUserPassword(user.id, rawPassword);
 
-      res.json({ success: true, user });
+      res.json({ success: true, user, userSessionToken: db.issueUserSessionToken(user) });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Registration failed' });
     }
@@ -468,7 +476,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       }
 
       db.touchUserLogin(user.id);
-      res.json({ success: true, user });
+      res.json({ success: true, user, userSessionToken: db.issueUserSessionToken(user) });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Login failed' });
     }
@@ -520,7 +528,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         });
       }
 
-      res.json({ success: true, user });
+      res.json({ success: true, user, userSessionToken: db.issueUserSessionToken(user) });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Google Sign-In failed' });
     }
@@ -583,7 +591,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
   app.get('/api/user/:userId', (req: Request, res: Response) => {
     const user = db.getUserById(req.params.userId);
     if (!user) return res.status(404).json({ error: 'User not found' });
-    res.json({ user });
+    res.json({ user, userSessionToken: db.issueUserSessionToken(user) });
   });
 
   app.get('/api/user/:userId/full-data', (req: Request, res: Response) => {
@@ -605,6 +613,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
     res.json({
       user,
+      userSessionToken: db.issueUserSessionToken(user),
       orders,
       sellerOrders,
       deposits,

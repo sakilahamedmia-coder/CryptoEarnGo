@@ -106,7 +106,7 @@ export const TopNav: React.FC = () => {
           title="See Android App & Admin side-by-side with real-time updates!"
         >
           <Columns className="w-3.5 h-3.5" />
-          <span>Live Sync Demo</span>
+          <span>Live Sync</span>
         </button>
       </div>
 
@@ -145,7 +145,7 @@ export const TopNav: React.FC = () => {
               {(currentUser?.isVerified || currentUser?.role === 'admin') && (
                 <>
                   <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-800">
-                    Switch Test Account:
+                    Switch Active Account:
                   </div>
 
                   {allUsers.map((u) => (

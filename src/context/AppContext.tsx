@@ -51,7 +51,19 @@ import {
 import {
   firebaseAuth,
   googleAuthProvider,
-  syncFirebaseUserToFirestore
+  syncFirebaseUserToFirestore,
+  syncProductToFirestore,
+  deleteProductInFirestore,
+  syncBannersToFirestore,
+  syncVideosToFirestore,
+  syncPublicSettingsToFirestore,
+  syncDepositToFirestore,
+  syncWithdrawalToFirestore,
+  syncOrderToFirestore,
+  subscribeFirestorePublicSync,
+  subscribeFirestoreAdminQueue,
+  subscribeFirestoreUserActivity,
+  isFirebaseAdminEmail
 } from '../lib/firebase';
 
 async function parseJsonSafe(res: Response): Promise<any> {
@@ -106,15 +118,46 @@ function loadPersistedAdminSession(): PersistedAdminSession | null {
   return null;
 }
 
-function persistUserSession(userId: string | null) {
+const USER_ID_KEY = 'ceg_current_user_id';
+const USER_SNAPSHOT_KEY = 'ceg_current_user_snapshot';
+const USER_TOKEN_KEY = 'ceg_current_user_token';
+const LOGGED_OUT_KEY = 'ceg_logged_out';
+
+function loadPersistedUserSnapshot(): User | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    if (localStorage.getItem(LOGGED_OUT_KEY) === '1') return null;
+    const raw = localStorage.getItem(USER_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.id === 'string' && parsed.id.trim()) {
+      return parsed as User;
+    }
+  } catch {
+    // ignore storage parse errors
+  }
+  return null;
+}
+
+function persistUserSession(userOrId: User | string | null, sessionToken?: string | null) {
   if (typeof window === 'undefined') return;
   try {
-    if (userId) {
-      localStorage.setItem('ceg_current_user_id', userId);
-      localStorage.removeItem('ceg_logged_out');
+    if (userOrId) {
+      const userId = typeof userOrId === 'string' ? userOrId.trim() : String(userOrId.id || '').trim();
+      if (!userId) return;
+      localStorage.setItem(USER_ID_KEY, userId);
+      localStorage.removeItem(LOGGED_OUT_KEY);
+      if (typeof userOrId !== 'string') {
+        localStorage.setItem(USER_SNAPSHOT_KEY, JSON.stringify(userOrId));
+      }
+      if (typeof sessionToken === 'string' && sessionToken.trim()) {
+        localStorage.setItem(USER_TOKEN_KEY, sessionToken.trim());
+      }
     } else {
-      localStorage.removeItem('ceg_current_user_id');
-      localStorage.setItem('ceg_logged_out', '1');
+      localStorage.removeItem(USER_ID_KEY);
+      localStorage.removeItem(USER_SNAPSHOT_KEY);
+      localStorage.removeItem(USER_TOKEN_KEY);
+      localStorage.setItem(LOGGED_OUT_KEY, '1');
     }
   } catch {
     // ignore storage errors
@@ -340,13 +383,30 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [isAdmin, setIsAdmin] = useState<boolean>(false);
-  const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [isProfileAdminOpen, setIsProfileAdminOpen] = useState<boolean>(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(() => loadPersistedUserSnapshot());
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
+    const snap = loadPersistedUserSnapshot();
+    const adm = loadPersistedAdminSession();
+    return Boolean(snap?.isVerified && adm && adm.userId === snap.id && adm.token);
+  });
+  const [adminToken, setAdminToken] = useState<string | null>(() => {
+    const snap = loadPersistedUserSnapshot();
+    const adm = loadPersistedAdminSession();
+    return snap?.isVerified && adm && adm.userId === snap.id && adm.token ? adm.token : null;
+  });
+  const [isProfileAdminOpen, setIsProfileAdminOpen] = useState<boolean>(() => {
+    const snap = loadPersistedUserSnapshot();
+    const adm = loadPersistedAdminSession();
+    return Boolean(snap?.isVerified && adm && adm.userId === snap.id && adm.token && adm.isOpen);
+  });
   const [viewMode, setViewMode] = useState<'mobile' | 'admin' | 'split'>('mobile');
   const [activeMobileTab, setActiveMobileTab] = useState<'home' | 'products' | 'wallet' | 'profile'>(() => {
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      return 'profile';
+    }
+    const snap = loadPersistedUserSnapshot();
+    const adm = loadPersistedAdminSession();
+    if (snap?.isVerified && adm && adm.userId === snap.id && adm.token && adm.isOpen) {
       return 'profile';
     }
     return 'home';
@@ -360,14 +420,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [realtimeConnected, setRealtimeConnected] = useState<boolean>(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => !loadPersistedUserSnapshot());
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
   const [focusedProductId, setFocusedProductId] = useState<string | null>(null);
   const [walletFocusTab, setWalletFocusTab] = useState<'deposit' | 'withdraw' | 'agent' | null>(null);
   const [referralLandingCode, setReferralLandingCode] = useState<string | null>(null);
   const [pendingReferralCode, setPendingReferralCode] = useState<string | null>(null);
-  const [, setFirebaseUser] = useState<FirebaseAuthUser | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseAuthUser | null>(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(firebaseAuth, (fbUser) => {
@@ -480,8 +540,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (healthRes && healthRes.ok) {
         healthCheckedRef.current = true;
         const hJson = await parseJsonSafe(healthRes).catch(() => null);
-        if (hJson && typeof hJson.cloudConfigured === 'boolean') {
-          cloudConfiguredRef.current = hJson.cloudConfigured;
+        const cloudFlag =
+          typeof hJson?.db?.cloudConfigured === 'boolean'
+            ? hJson.db.cloudConfigured
+            : typeof hJson?.cloudConfigured === 'boolean'
+            ? hJson.cloudConfigured
+            : undefined;
+        if (typeof cloudFlag === 'boolean') {
+          cloudConfiguredRef.current = cloudFlag;
         }
       }
       if (res.ok) {
@@ -572,7 +638,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const res = await apiFetch(`/api/user/${userId}/full-data`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        if (data.user) setCurrentUser(data.user);
+        if (data.user && (typeof window === 'undefined' || localStorage.getItem(LOGGED_OUT_KEY) !== '1')) {
+          setCurrentUser(data.user);
+          persistUserSession(data.user, data.userSessionToken);
+        }
         if (data.orders) setUserOrders(data.orders);
         if (Array.isArray(data.sellerOrders)) {
           setSellerOrders(data.sellerOrders);
@@ -612,7 +681,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const userRes = await apiFetch(`/api/user/${userId}`);
       if (userRes.ok) {
         const u = await userRes.json();
-        if (u.user) setCurrentUser(u.user);
+        if (u.user && (typeof window === 'undefined' || localStorage.getItem(LOGGED_OUT_KEY) !== '1')) {
+          setCurrentUser(u.user);
+          persistUserSession(u.user, u.userSessionToken);
+        }
       }
     } catch (e) {
       // Ignored for network resiliency during hot reload
@@ -843,16 +915,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const restoreSession = async () => {
         try {
-          const isLoggedOut = typeof window !== 'undefined' && localStorage.getItem('ceg_logged_out') === '1';
-          const savedUserId = typeof window !== 'undefined' ? localStorage.getItem('ceg_current_user_id') : null;
+          const isLoggedOut = typeof window !== 'undefined' && localStorage.getItem(LOGGED_OUT_KEY) === '1';
+          const snapshot = loadPersistedUserSnapshot();
+          const savedUserId =
+            (typeof window !== 'undefined' ? localStorage.getItem(USER_ID_KEY) : null) ||
+            snapshot?.id ||
+            null;
           if (!isLoggedOut && savedUserId && savedUserId.trim()) {
             const targetId = savedUserId.trim();
+            if (snapshot && snapshot.id === targetId) {
+              setCurrentUser((prev) => prev || snapshot);
+            }
             const res = await apiFetch(`/api/user/${encodeURIComponent(targetId)}`);
             if (res.ok) {
               const data = await parseJsonSafe(res);
               if (data.user) {
                 setCurrentUser(data.user);
-                persistUserSession(data.user.id);
+                persistUserSession(data.user, data.userSessionToken);
                 await fetchUserData(data.user.id);
 
                 const savedAdmin = loadPersistedAdminSession();
@@ -878,9 +957,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   }
                 }
               }
-            } else if (res.status === 404) {
-              persistUserSession(null);
-              persistAdminSession(null);
+            } else if (snapshot) {
+              // Preserve lifetime session offline or across cold serverless restarts; never auto-logout
+              setCurrentUser((prev) => prev || snapshot);
             }
           }
         } catch (e) {
@@ -1754,20 +1833,222 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  // Periodic polling fallback for resilience (faster 4s refresh when Admin Panel is active)
+  // Continuous real-time sync polling across Web, Vercel serverless, and APK (banners, videos, products, settings, feed, user & admin)
   useEffect(() => {
-    const intervalMs = isAdmin && adminToken ? 4000 : 10000;
-    const timer = setInterval(() => {
-      fetchPublicFeed();
-      if (currentUser?.id) {
-        fetchUserData(currentUser.id);
+    const intervalMs = isAdmin && adminToken ? 3000 : 4000;
+    let tickCount = 0;
+    let isTicking = false;
+    const timer = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
       }
-      if (isAdmin && adminToken) {
-        fetchAdminData(adminToken);
+      if (isTicking) return;
+      isTicking = true;
+      tickCount += 1;
+      try {
+        await Promise.all([
+          fetchPublicData(),
+          fetchProducts(),
+          fetchPublicFeed(),
+          ...(tickCount % 2 === 0 ? [fetchProductComments(), fetchVerifiedAgents()] : []),
+          ...(currentUser?.id ? [fetchUserData(currentUser.id)] : []),
+          ...(isAdmin && adminToken ? [fetchAdminData(adminToken)] : [])
+        ]);
+      } finally {
+        isTicking = false;
       }
     }, intervalMs);
     return () => clearInterval(timer);
-  }, [currentUser?.id, isAdmin, adminToken, fetchUserData, fetchAdminData, fetchPublicFeed]);
+  }, [
+    currentUser?.id,
+    isAdmin,
+    adminToken,
+    fetchPublicData,
+    fetchProducts,
+    fetchProductComments,
+    fetchVerifiedAgents,
+    fetchUserData,
+    fetchAdminData,
+    fetchPublicFeed
+  ]);
+
+  // Firestore real-time cloud sync for storefront (products, banners, videos, settings)
+  useEffect(() => {
+    const unsubscribe = subscribeFirestorePublicSync({
+      onProducts: (fsProducts) => {
+        if (!fsProducts.length) return;
+        setProducts((prev) => {
+          const prevMap = new Map(prev.map((p) => [p.id, p]));
+          const nextMap = new Map(prev.map((p) => [p.id, p]));
+          for (const fp of fsProducts) {
+            const existing = prevMap.get(fp.id);
+            nextMap.set(
+              fp.id,
+              existing
+                ? {
+                    ...existing,
+                    ...fp,
+                    customOptions: existing.customOptions,
+                    features: existing.features,
+                    sellerId: existing.sellerId,
+                    sellerName: existing.sellerName,
+                    sellerVerified: existing.sellerVerified
+                  }
+                : fp
+            );
+          }
+          return Array.from(nextMap.values());
+        });
+      },
+      onBanners: (fsBanners) => {
+        if (!fsBanners.length) return;
+        if (!cloudConfiguredRef.current) {
+          bannerOverrideRef.current = {
+            items: fsBanners,
+            expiresAt: Date.now() + 5 * 60 * 1000
+          };
+        }
+        setBanners(fsBanners);
+      },
+      onVideos: (fsVideos) => {
+        if (!fsVideos.length) return;
+        if (!cloudConfiguredRef.current) {
+          videoOverrideRef.current = {
+            items: fsVideos,
+            expiresAt: Date.now() + 5 * 60 * 1000
+          };
+        }
+        setVideoBanners(fsVideos);
+      },
+      onSettings: (patch) => {
+        setSettings((prev) => {
+          if (!prev) return prev;
+          const merged = { ...prev, ...patch };
+          if (!cloudConfiguredRef.current) {
+            settingsOverrideRef.current = {
+              item: merged,
+              expiresAt: Date.now() + 5 * 60 * 1000
+            };
+          }
+          return merged;
+        });
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Firestore real-time user deposit & withdrawal sync for verified Firebase users
+  useEffect(() => {
+    if (!firebaseUser?.uid || !firebaseUser.emailVerified) return;
+    const unsubscribe = subscribeFirestoreUserActivity(firebaseUser, currentUser?.id || '', {
+      onDeposits: (fsDeps) => {
+        if (!fsDeps.length) return;
+        setUserDeposits((prev) => {
+          const map = new Map(prev.map((d) => [d.id, d]));
+          for (const fd of fsDeps) {
+            const existing = map.get(fd.id);
+            map.set(fd.id, existing ? { ...existing, ...fd } : fd);
+          }
+          return Array.from(map.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
+      },
+      onWithdrawals: (fsWths) => {
+        if (!fsWths.length) return;
+        setUserWithdrawals((prev) => {
+          const map = new Map(prev.map((w) => [w.id, w]));
+          for (const fw of fsWths) {
+            const existing = map.get(fw.id);
+            map.set(fw.id, existing ? { ...existing, ...fw } : fw);
+          }
+          return Array.from(map.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
+      }
+    });
+    return () => unsubscribe();
+  }, [firebaseUser, currentUser?.id]);
+
+  // Firestore real-time admin queue sync for verified Firebase admin
+  useEffect(() => {
+    if (
+      !firebaseUser?.uid ||
+      !firebaseUser.emailVerified ||
+      !isFirebaseAdminEmail(firebaseUser.email) ||
+      !isAdmin
+    ) {
+      return;
+    }
+    const unsubscribe = subscribeFirestoreAdminQueue(firebaseUser, {
+      onDeposits: (fsDeps) => {
+        if (!fsDeps.length) return;
+        const now = Date.now();
+        setAllDeposits((prev) => {
+          const map = new Map(prev.map((d) => [d.id, d]));
+          for (const fd of fsDeps) {
+            const settled = settledDepositsRef.current.get(fd.id);
+            if (settled && settled.expiresAt > now && fd.status === 'pending') {
+              map.set(fd.id, settled.item);
+            } else {
+              const existing = map.get(fd.id);
+              map.set(fd.id, existing ? { ...existing, ...fd } : fd);
+            }
+          }
+          const next = Array.from(map.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+          const pendingDeps = next.filter((d) => d.status === 'pending');
+          setAdminStats((stats) =>
+            stats
+              ? {
+                  ...stats,
+                  pendingDepositsCount: pendingDeps.length,
+                  pendingDepositsAmount: Number(
+                    pendingDeps.reduce((sum, d) => sum + Number(d.amount || 0), 0).toFixed(2)
+                  )
+                }
+              : stats
+          );
+          return next;
+        });
+      },
+      onWithdrawals: (fsWths) => {
+        if (!fsWths.length) return;
+        const now = Date.now();
+        setAllWithdrawals((prev) => {
+          const map = new Map(prev.map((w) => [w.id, w]));
+          for (const fw of fsWths) {
+            const settled = settledWithdrawalsRef.current.get(fw.id);
+            if (settled && settled.expiresAt > now && fw.status === 'pending') {
+              map.set(fw.id, settled.item);
+            } else {
+              const existing = map.get(fw.id);
+              map.set(fw.id, existing ? { ...existing, ...fw } : fw);
+            }
+          }
+          const next = Array.from(map.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+          const pendingWths = next.filter((w) => w.status === 'pending');
+          setAdminStats((stats) =>
+            stats
+              ? {
+                  ...stats,
+                  pendingWithdrawalsCount: pendingWths.length,
+                  pendingWithdrawalsAmount: Number(
+                    pendingWths.reduce((sum, w) => sum + Number(w.amount || 0), 0).toFixed(2)
+                  )
+                }
+              : stats
+          );
+          return next;
+        });
+      }
+    });
+    return () => unsubscribe();
+  }, [firebaseUser, isAdmin]);
 
   // Auth Operations
   const loginUser = async (email: string, password?: string): Promise<{ success: boolean; error?: string }> => {
@@ -1784,7 +2065,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: errMsg };
       }
       setCurrentUser(data.user);
-      persistUserSession(data.user.id);
+      persistUserSession(data.user, data.userSessionToken);
       await fetchUserData(data.user.id).catch(() => {});
       addToast(`Welcome back, ${data.user.name}!`, 'success');
       return { success: true };
@@ -1977,7 +2258,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       clearPendingReferral();
       setCurrentUser(data.user);
-      persistUserSession(data.user.id);
+      persistUserSession(data.user, data.userSessionToken);
       await Promise.all([
         fetchUserData(data.user.id).catch(() => {}),
         fetchDemoUsers().catch(() => {})
@@ -2066,7 +2347,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       clearPendingReferral();
       setCurrentUser(result.user);
-      persistUserSession(result.user.id);
+      persistUserSession(result.user, result.userSessionToken);
       await Promise.all([
         fetchUserData(result.user.id).catch(() => {}),
         fetchDemoUsers().catch(() => {})
@@ -2191,7 +2472,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const data = await parseJsonSafe(res);
         if (data.user) {
           setCurrentUser(data.user);
-          persistUserSession(data.user.id);
+          persistUserSession(data.user, data.userSessionToken);
           await fetchUserData(data.user.id);
           addToast(`Switched active user to: ${data.user.name} (${data.user.id})`, 'info');
         }
@@ -2232,6 +2513,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!res.ok) {
         addToast(data.error || 'Order failed', 'error');
         return { success: false, error: data.error };
+      }
+      if (data?.order) {
+        void syncOrderToFirestore(data.order, firebaseUser?.uid);
       }
       await Promise.all([
         fetchUserData(currentUser.id),
@@ -2465,6 +2749,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(data.error || 'Deposit submission failed', 'error');
         return { success: false, error: data.error };
       }
+      if (data?.deposit) {
+        void syncDepositToFirestore(data.deposit, firebaseUser?.uid);
+      }
       await Promise.all([
         fetchUserData(currentUser.id),
         fetchPublicFeed(),
@@ -2499,6 +2786,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!res.ok) {
         addToast(data.error || 'Withdrawal failed', 'error');
         return { success: false, error: data.error };
+      }
+      if (data?.withdrawal) {
+        void syncWithdrawalToFirestore(data.withdrawal, firebaseUser?.uid);
       }
       await Promise.all([
         fetchUserData(currentUser.id),
@@ -2590,6 +2880,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (res.ok) {
         const json = await res.json();
         setCurrentUser(json.user);
+        if (json.user) persistUserSession(json.user);
         addToast('Profile updated successfully!', 'success');
         return true;
       } else {
@@ -2799,7 +3090,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const nextToken = typeof json.adminToken === 'string' && json.adminToken ? json.adminToken : adminToken;
         if (currentUser && currentUser.id === json.oldUserId) {
           setCurrentUser(updatedUser);
-          persistUserSession(updatedUser.id);
+          persistUserSession(updatedUser);
           if (nextToken) {
             setAdminToken(nextToken);
             persistAdminSession({
@@ -2924,6 +3215,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok && data?.deposit) {
         applySettledDepositState(data.deposit, data.user);
+        void syncDepositToFirestore(data.deposit);
         addToast(`Deposit #${id} approved! Balance credited.`, 'success');
         await Promise.all([fetchAdminData(), fetchPublicFeed()]);
         return true;
@@ -2976,6 +3268,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok && data?.deposit) {
         applySettledDepositState(data.deposit, data.user);
+        void syncDepositToFirestore(data.deposit);
         addToast(`Deposit #${id} rejected.`, 'info');
         await fetchAdminData();
         return true;
@@ -3028,6 +3321,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok && data?.withdrawal) {
         applySettledWithdrawalState(data.withdrawal, data.user);
+        void syncWithdrawalToFirestore(data.withdrawal);
         addToast(`Withdrawal #${id} approved and settled!`, 'success');
         await Promise.all([fetchAdminData(), fetchPublicFeed()]);
         return true;
@@ -3080,6 +3374,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok && data?.withdrawal) {
         applySettledWithdrawalState(data.withdrawal, data.user);
+        void syncWithdrawalToFirestore(data.withdrawal);
         addToast(`Withdrawal #${id} rejected. Balance refunded to user.`, 'info');
         await fetchAdminData();
         return true;
@@ -3141,6 +3436,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             expiresAt: Date.now() + 5 * 60 * 1000
           });
           setAllOrders((prev) => prev.map((o) => (o.id === data.order.id ? data.order : o)));
+          void syncOrderToFirestore(data.order);
         }
         if (data?.buyer?.id) {
           setAllUsers((prev) => prev.map((u) => (u.id === data.buyer.id ? data.buyer : u)));
@@ -3191,6 +3487,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? prev.map((p) => (p.id === saved.product.id ? saved.product : p))
               : [saved.product, ...prev];
           });
+          void syncProductToFirestore(saved.product);
         }
         addToast(`Product ${isEdit ? 'updated' : 'added'} successfully!`, 'success');
         await fetchProducts();
@@ -3211,6 +3508,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (res.ok) {
         setProducts((prev) => prev.filter((p) => p.id !== id));
+        void deleteProductInFirestore(id);
         addToast('Product deleted', 'info');
         await fetchProducts();
       }
@@ -3233,6 +3531,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           expiresAt: Date.now() + 5 * 60 * 1000
         };
         setSettings(data.settings);
+        void syncPublicSettingsToFirestore(data.settings);
         addToast('Settings saved and synced successfully!', 'success');
         return true;
       } else {
@@ -3330,6 +3629,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = await res.json();
       if (res.ok) {
         setSettings(data.settings);
+        if (data?.settings) {
+          void syncPublicSettingsToFirestore(data.settings);
+        }
         if (typeof patch.enabled === 'boolean' && Object.keys(patch).length === 1) {
           addToast(
             `${methodId} withdrawal is now ${patch.enabled ? 'Enabled' : 'Disabled'}!`,
@@ -3367,6 +3669,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           expiresAt: Date.now() + 5 * 60 * 1000
         };
         setBanners(savedList);
+        void syncBannersToFirestore(savedList);
         addToast('Banners saved and synced online!', 'success');
         return true;
       }
@@ -3398,6 +3701,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           expiresAt: Date.now() + 5 * 60 * 1000
         };
         setVideoBanners(savedList);
+        void syncVideosToFirestore(savedList);
         addToast('Video guides saved and synced online!', 'success');
         return true;
       }

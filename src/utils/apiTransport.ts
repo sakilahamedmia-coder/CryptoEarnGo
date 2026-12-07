@@ -227,6 +227,42 @@ export async function probeOnlineApiBaseUrl(): Promise<string> {
   }
 }
 
+function getStoredUserAuthHeaders(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    if (window.localStorage.getItem('ceg_logged_out') === '1') return {};
+    const out: Record<string, string> = {};
+    const token = window.localStorage.getItem('ceg_current_user_token');
+    const userId = window.localStorage.getItem('ceg_current_user_id');
+    if (token && token.trim()) out['x-user-session'] = token.trim();
+    if (userId && userId.trim()) out['x-user-id'] = userId.trim();
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function mergeSessionHeaders(existingHeaders?: HeadersInit): HeadersInit | undefined {
+  const sessionHeaders = getStoredUserAuthHeaders();
+  if (!sessionHeaders['x-user-session'] && !sessionHeaders['x-user-id']) {
+    return existingHeaders;
+  }
+  if (typeof Headers !== 'undefined') {
+    const merged = new Headers(existingHeaders || undefined);
+    if (sessionHeaders['x-user-session'] && !merged.has('x-user-session')) {
+      merged.set('x-user-session', sessionHeaders['x-user-session']);
+    }
+    if (sessionHeaders['x-user-id'] && !merged.has('x-user-id')) {
+      merged.set('x-user-id', sessionHeaders['x-user-id']);
+    }
+    return merged;
+  }
+  return {
+    ...sessionHeaders,
+    ...(existingHeaders as Record<string, string> | undefined)
+  };
+}
+
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const baseFetch =
     nativeFetchRef ||
@@ -240,6 +276,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     return baseFetch(input, init);
   }
 
+  const headersWithSession = mergeSessionHeaders(init?.headers);
   const native = isCapacitorNative();
 
   if (!native) {
@@ -255,6 +292,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       const isSameOrigin = target.startsWith('/');
       const requestInit: RequestInit = {
         ...init,
+        headers: headersWithSession,
         credentials: init?.credentials || (isSameOrigin ? 'same-origin' : 'omit')
       };
 
@@ -297,6 +335,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
           `${base}${apiPath}`,
           {
             ...init,
+            headers: headersWithSession,
             redirect: 'manual',
             credentials: init?.credentials || (isCurrentOrigin ? 'include' : 'omit')
           },
@@ -317,7 +356,7 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
 
   setTransportMode('local-fallback');
-  return handleNativeApiRequest(apiPath, init);
+  return handleNativeApiRequest(apiPath, { ...init, headers: headersWithSession });
 }
 
 export function installApiFetchInterceptor(): void {
