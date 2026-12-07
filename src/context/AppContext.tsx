@@ -308,10 +308,10 @@ interface AppContextType {
   updateUserStatus: (userId: string, status: 'active' | 'suspended' | 'banned', reason?: string) => Promise<void>;
   toggleUserVerified: (userId: string, isVerified: boolean) => Promise<void>;
   updateVerifiedUserId: (currentUserId: string, newUserId: string) => Promise<boolean>;
-  approveDeposit: (id: string, notes?: string) => Promise<void>;
-  rejectDeposit: (id: string, reason: string) => Promise<void>;
-  approveWithdrawal: (id: string, txHash?: string, notes?: string) => Promise<void>;
-  rejectWithdrawal: (id: string, reason: string) => Promise<void>;
+  approveDeposit: (id: string, notes?: string) => Promise<boolean>;
+  rejectDeposit: (id: string, reason: string) => Promise<boolean>;
+  approveWithdrawal: (id: string, txHash?: string, notes?: string) => Promise<boolean>;
+  rejectWithdrawal: (id: string, reason: string) => Promise<boolean>;
   resolveAdminOrder: (orderId: string, action: 'complete' | 'cancel', reason?: string) => Promise<boolean>;
   saveProduct: (
     product: Omit<Partial<Product>, 'deliveryCharge' | 'originalPrice'> & {
@@ -325,8 +325,8 @@ interface AppContextType {
   updateDepositMarket: (marketId: string, patch: Partial<DepositNetworkConfig>) => Promise<boolean>;
   deleteDepositMarket: (marketId: string) => Promise<boolean>;
   updateWithdrawalMethod: (methodId: string, patch: Partial<WithdrawalMethodConfig>) => Promise<boolean>;
-  updateBanners: (banners: Banner[]) => Promise<void>;
-  updateVideoBanners: (videos: VideoBanner[]) => Promise<void>;
+  updateBanners: (banners: Banner[]) => Promise<boolean>;
+  updateVideoBanners: (videos: VideoBanner[]) => Promise<boolean>;
 
   // Status
   realtimeConnected: boolean;
@@ -428,9 +428,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [adminNotificationLogs, setAdminNotificationLogs] = useState<NotificationLog[]>([]);
 
+  const cloudConfiguredRef = useRef<boolean>(true);
+  const healthCheckedRef = useRef<boolean>(false);
+  const inFlightAdminOpsRef = useRef<Set<string>>(new Set());
+  const recentToastRef = useRef<Map<string, number>>(new Map());
+  const settledDepositsRef = useRef<Map<string, { item: DepositRequest; expiresAt: number }>>(new Map());
+  const settledWithdrawalsRef = useRef<Map<string, { item: WithdrawalRequest; expiresAt: number }>>(new Map());
+  const settledOrdersRef = useRef<Map<string, { item: Order; expiresAt: number }>>(new Map());
+  const bannerOverrideRef = useRef<{ items: Banner[]; expiresAt: number } | null>(null);
+  const videoOverrideRef = useRef<{ items: VideoBanner[]; expiresAt: number } | null>(null);
+  const settingsOverrideRef = useRef<{ item: SystemSettings; expiresAt: number } | null>(null);
+
   const addToast = useCallback((message: string, type: 'success' | 'error' | 'info' | 'warning' = 'info') => {
-    const id = `${Date.now()}-${Math.random()}`;
-    setToasts(prev => [...prev, { id, type, message, timestamp: Date.now() }]);
+    const cleanMsg = String(message || '').trim();
+    if (!cleanMsg) return;
+    const now = Date.now();
+    const dedupKey = `${type}:${cleanMsg.toLowerCase()}`;
+    const lastShownAt = recentToastRef.current.get(dedupKey);
+    if (lastShownAt && now - lastShownAt < 2500) {
+      return;
+    }
+    recentToastRef.current.set(dedupKey, now);
+    if (recentToastRef.current.size > 40) {
+      for (const [k, ts] of recentToastRef.current.entries()) {
+        if (now - ts > 6000) recentToastRef.current.delete(k);
+      }
+    }
+
+    const id = `${now}-${Math.random()}`;
+    setToasts(prev => {
+      const hasVisibleSame = prev.some(
+        t => t.type === type && t.message.trim().toLowerCase() === cleanMsg.toLowerCase()
+      );
+      if (hasVisibleSame) return prev;
+      return [...prev.slice(-2), { id, type, message: cleanMsg, timestamp: now }];
+    });
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
     }, 4500);
@@ -439,15 +471,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fetch Public Settings & Content
   const fetchPublicData = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/settings/public', { cache: 'no-store' });
+      const [res, healthRes] = await Promise.all([
+        apiFetch('/api/settings/public', { cache: 'no-store' }),
+        !healthCheckedRef.current
+          ? apiFetch('/api/health', { cache: 'no-store' }).catch(() => null)
+          : Promise.resolve(null)
+      ]);
+      if (healthRes && healthRes.ok) {
+        healthCheckedRef.current = true;
+        const hJson = await parseJsonSafe(healthRes).catch(() => null);
+        if (hJson && typeof hJson.cloudConfigured === 'boolean') {
+          cloudConfiguredRef.current = hJson.cloudConfigured;
+        }
+      }
       if (res.ok) {
         const data = await parseJsonSafe(res);
         if (data.publicAppUrl) {
           setCachedPublicAppUrl(data.publicAppUrl);
         }
-        setSettings(data.settings);
-        setBanners(data.banners || []);
-        setVideoBanners(data.videoBanners || []);
+        const now = Date.now();
+        const useLocalOverride = !cloudConfiguredRef.current;
+
+        const nextSettings =
+          useLocalOverride && settingsOverrideRef.current && settingsOverrideRef.current.expiresAt > now
+            ? settingsOverrideRef.current.item
+            : data.settings;
+        const nextBanners =
+          useLocalOverride && bannerOverrideRef.current && bannerOverrideRef.current.expiresAt > now
+            ? bannerOverrideRef.current.items
+            : data.banners || [];
+        const nextVideos =
+          useLocalOverride && videoOverrideRef.current && videoOverrideRef.current.expiresAt > now
+            ? videoOverrideRef.current.items
+            : data.videoBanners || [];
+
+        setSettings(nextSettings);
+        setBanners(nextBanners);
+        setVideoBanners(nextVideos);
         setRealtimeConnected(true);
       }
     } catch (e) {
@@ -637,14 +697,83 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
 
+        const now = Date.now();
+        const useLocalOverride = !cloudConfiguredRef.current;
+
+        let reconciledDeposits: DepositRequest[] | null = null;
+        if (depRes.ok) {
+          const incomingDeps: DepositRequest[] = (await depRes.json()).deposits || [];
+          reconciledDeposits = incomingDeps.map((dep) => {
+            const settled = settledDepositsRef.current.get(dep.id);
+            if (!settled) return dep;
+            if (dep.status !== 'pending' || settled.expiresAt <= now) {
+              settledDepositsRef.current.delete(dep.id);
+              return dep;
+            }
+            return useLocalOverride ? settled.item : dep;
+          });
+          setAllDeposits(reconciledDeposits);
+        }
+
+        let reconciledWithdrawals: WithdrawalRequest[] | null = null;
+        if (wthRes.ok) {
+          const incomingWths: WithdrawalRequest[] = (await wthRes.json()).withdrawals || [];
+          reconciledWithdrawals = incomingWths.map((wth) => {
+            const settled = settledWithdrawalsRef.current.get(wth.id);
+            if (!settled) return wth;
+            if (wth.status !== 'pending' || settled.expiresAt <= now) {
+              settledWithdrawalsRef.current.delete(wth.id);
+              return wth;
+            }
+            return useLocalOverride ? settled.item : wth;
+          });
+          setAllWithdrawals(reconciledWithdrawals);
+        }
+
+        let reconciledOrders: Order[] | null = null;
+        if (ordersRes.ok) {
+          const incomingOrders: Order[] = (await ordersRes.json()).orders || [];
+          reconciledOrders = incomingOrders.map((ord) => {
+            const settled = settledOrdersRef.current.get(ord.id);
+            if (!settled) return ord;
+            if (ord.status !== 'processing' || settled.expiresAt <= now) {
+              settledOrdersRef.current.delete(ord.id);
+              return ord;
+            }
+            return useLocalOverride ? settled.item : ord;
+          });
+          setAllOrders(reconciledOrders);
+        }
+
         if (statsRes.ok) {
-          setAdminStats((await statsRes.json()).stats);
+          const baseStats: AdminStats = (await statsRes.json()).stats;
+          if (reconciledDeposits) {
+            const pendingDeps = reconciledDeposits.filter((d) => d.status === 'pending');
+            baseStats.pendingDepositsCount = pendingDeps.length;
+            baseStats.pendingDepositsAmount = Number(
+              pendingDeps.reduce((sum, d) => sum + Number(d.amount || 0), 0).toFixed(2)
+            );
+          }
+          if (reconciledWithdrawals) {
+            const pendingWths = reconciledWithdrawals.filter((w) => w.status === 'pending');
+            baseStats.pendingWithdrawalsCount = pendingWths.length;
+            baseStats.pendingWithdrawalsAmount = Number(
+              pendingWths.reduce((sum, w) => sum + Number(w.amount || 0), 0).toFixed(2)
+            );
+          }
+          if (reconciledOrders) {
+            const adminOrders = reconciledOrders.filter((o) => !o.sellerId);
+            const pendingOrds = adminOrders.filter((o) => o.status === 'processing');
+            baseStats.totalOrdersCount = adminOrders.length;
+            baseStats.pendingOrdersCount = pendingOrds.length;
+            baseStats.pendingOrdersAmount = Number(
+              pendingOrds.reduce((sum, o) => sum + Number(o.paidAmount ?? o.productPrice ?? 0), 0).toFixed(2)
+            );
+          }
+          setAdminStats(baseStats);
           setRealtimeConnected(true);
         }
         if (usersRes.ok) setAllUsers((await usersRes.json()).users);
-        if (depRes.ok) setAllDeposits((await depRes.json()).deposits);
-        if (wthRes.ok) setAllWithdrawals((await wthRes.json()).withdrawals);
-        if (ordersRes.ok) setAllOrders((await ordersRes.json()).orders || []);
         if (logsRes.ok) setAuditLogs((await logsRes.json()).logs);
         if (notifRes.ok) {
           const notifJson = await notifRes.json();
@@ -2716,79 +2845,277 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const approveDeposit = async (id: string, notes?: string) => {
+  const applySettledDepositState = useCallback(
+    (deposit: DepositRequest, user?: User) => {
+      settledDepositsRef.current.set(deposit.id, {
+        item: deposit,
+        expiresAt: Date.now() + 5 * 60 * 1000
+      });
+      setAllDeposits((prev) => {
+        const exists = prev.some((d) => d.id === deposit.id);
+        const next = exists
+          ? prev.map((d) => (d.id === deposit.id ? deposit : d))
+          : [deposit, ...prev];
+        const pendingDeps = next.filter((d) => d.status === 'pending');
+        setAdminStats((stats) =>
+          stats
+            ? {
+                ...stats,
+                pendingDepositsCount: pendingDeps.length,
+                pendingDepositsAmount: Number(
+                  pendingDeps.reduce((sum, d) => sum + Number(d.amount || 0), 0).toFixed(2)
+                )
+              }
+            : stats
+        );
+        return next;
+      });
+      if (user?.id) {
+        setAllUsers((prev) => prev.map((u) => (u.id === user.id ? user : u)));
+        setCurrentUser((prev) => (prev?.id === user.id ? user : prev));
+      }
+    },
+    []
+  );
+
+  const applySettledWithdrawalState = useCallback(
+    (withdrawal: WithdrawalRequest, user?: User) => {
+      settledWithdrawalsRef.current.set(withdrawal.id, {
+        item: withdrawal,
+        expiresAt: Date.now() + 5 * 60 * 1000
+      });
+      setAllWithdrawals((prev) => {
+        const exists = prev.some((w) => w.id === withdrawal.id);
+        const next = exists
+          ? prev.map((w) => (w.id === withdrawal.id ? withdrawal : w))
+          : [withdrawal, ...prev];
+        const pendingWths = next.filter((w) => w.status === 'pending');
+        setAdminStats((stats) =>
+          stats
+            ? {
+                ...stats,
+                pendingWithdrawalsCount: pendingWths.length,
+                pendingWithdrawalsAmount: Number(
+                  pendingWths.reduce((sum, w) => sum + Number(w.amount || 0), 0).toFixed(2)
+                )
+              }
+            : stats
+        );
+        return next;
+      });
+      if (user?.id) {
+        setAllUsers((prev) => prev.map((u) => (u.id === user.id ? user : u)));
+        setCurrentUser((prev) => (prev?.id === user.id ? user : prev));
+      }
+    },
+    []
+  );
+
+  const approveDeposit = async (id: string, notes?: string): Promise<boolean> => {
+    const opKey = `dep:${id}`;
+    if (inFlightAdminOpsRef.current.has(opKey)) return false;
+    inFlightAdminOpsRef.current.add(opKey);
     try {
-      const res = await apiFetch(`/api/admin/deposits/${id}/approve`, {
+      const res = await apiFetch(`/api/admin/deposits/${encodeURIComponent(id)}/approve`, {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({ notes })
       });
-      if (res.ok) {
+      const data = await parseJsonSafe(res).catch(() => ({}));
+      if (res.ok && data?.deposit) {
+        applySettledDepositState(data.deposit, data.user);
         addToast(`Deposit #${id} approved! Balance credited.`, 'success');
-        await fetchAdminData();
-      } else {
-        const err = await res.json();
-        addToast(err.error || 'Failed to approve deposit', 'error');
+        await Promise.all([fetchAdminData(), fetchPublicFeed()]);
+        return true;
       }
+      const errMsg = String(data?.error || 'Failed to approve deposit');
+      const isAlreadySettled =
+        res.status === 409 ||
+        Boolean(data?.alreadyProcessed) ||
+        /already\s+(approved|rejected)/i.test(errMsg);
+      if (isAlreadySettled) {
+        const existing = allDeposits.find((d) => d.id === id);
+        const fallbackStatus: 'approved' | 'rejected' =
+          data?.currentStatus === 'rejected' || /rejected/i.test(errMsg) ? 'rejected' : 'approved';
+        const settledDeposit: DepositRequest | undefined =
+          data?.deposit ||
+          (existing
+            ? {
+                ...existing,
+                status: fallbackStatus,
+                processedAt: existing.processedAt || new Date().toISOString()
+              }
+            : undefined);
+        if (settledDeposit) {
+          applySettledDepositState(settledDeposit, data?.user);
+        }
+        addToast(`Deposit #${id} is already ${fallbackStatus} — synced.`, 'info');
+        await Promise.all([fetchAdminData(), fetchPublicFeed()]);
+        return true;
+      }
+      addToast(errMsg, 'error');
+      return false;
     } catch (e: any) {
       addToast(e.message || 'Approval failed', 'error');
+      return false;
+    } finally {
+      inFlightAdminOpsRef.current.delete(opKey);
     }
   };
 
-  const rejectDeposit = async (id: string, reason: string) => {
+  const rejectDeposit = async (id: string, reason: string): Promise<boolean> => {
+    const opKey = `dep:${id}`;
+    if (inFlightAdminOpsRef.current.has(opKey)) return false;
+    inFlightAdminOpsRef.current.add(opKey);
     try {
-      const res = await apiFetch(`/api/admin/deposits/${id}/reject`, {
+      const res = await apiFetch(`/api/admin/deposits/${encodeURIComponent(id)}/reject`, {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({ reason })
       });
-      if (res.ok) {
+      const data = await parseJsonSafe(res).catch(() => ({}));
+      if (res.ok && data?.deposit) {
+        applySettledDepositState(data.deposit, data.user);
         addToast(`Deposit #${id} rejected.`, 'info');
         await fetchAdminData();
-      } else {
-        const err = await res.json();
-        addToast(err.error || 'Failed to reject deposit', 'error');
+        return true;
       }
+      const errMsg = String(data?.error || 'Failed to reject deposit');
+      const isAlreadySettled =
+        res.status === 409 ||
+        Boolean(data?.alreadyProcessed) ||
+        /already\s+(approved|rejected)/i.test(errMsg);
+      if (isAlreadySettled) {
+        const existing = allDeposits.find((d) => d.id === id);
+        const fallbackStatus: 'approved' | 'rejected' =
+          data?.currentStatus === 'approved' || /approved/i.test(errMsg) ? 'approved' : 'rejected';
+        const settledDeposit: DepositRequest | undefined =
+          data?.deposit ||
+          (existing
+            ? {
+                ...existing,
+                status: fallbackStatus,
+                processedAt: existing.processedAt || new Date().toISOString()
+              }
+            : undefined);
+        if (settledDeposit) {
+          applySettledDepositState(settledDeposit, data?.user);
+        }
+        addToast(`Deposit #${id} is already ${fallbackStatus} — synced.`, 'info');
+        await fetchAdminData();
+        return true;
+      }
+      addToast(errMsg, 'error');
+      return false;
     } catch (e: any) {
       addToast(e.message || 'Rejection failed', 'error');
+      return false;
+    } finally {
+      inFlightAdminOpsRef.current.delete(opKey);
     }
   };
 
-  const approveWithdrawal = async (id: string, txHash?: string, notes?: string) => {
+  const approveWithdrawal = async (id: string, txHash?: string, notes?: string): Promise<boolean> => {
+    const opKey = `wth:${id}`;
+    if (inFlightAdminOpsRef.current.has(opKey)) return false;
+    inFlightAdminOpsRef.current.add(opKey);
     try {
-      const res = await apiFetch(`/api/admin/withdrawals/${id}/approve`, {
+      const res = await apiFetch(`/api/admin/withdrawals/${encodeURIComponent(id)}/approve`, {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({ txHash, notes })
       });
-      if (res.ok) {
+      const data = await parseJsonSafe(res).catch(() => ({}));
+      if (res.ok && data?.withdrawal) {
+        applySettledWithdrawalState(data.withdrawal, data.user);
         addToast(`Withdrawal #${id} approved and settled!`, 'success');
-        await fetchAdminData();
-      } else {
-        const err = await res.json();
-        addToast(err.error || 'Failed to approve withdrawal', 'error');
+        await Promise.all([fetchAdminData(), fetchPublicFeed()]);
+        return true;
       }
+      const errMsg = String(data?.error || 'Failed to approve withdrawal');
+      const isAlreadySettled =
+        res.status === 409 ||
+        Boolean(data?.alreadyProcessed) ||
+        /already\s+(approved|rejected)/i.test(errMsg);
+      if (isAlreadySettled) {
+        const existing = allWithdrawals.find((w) => w.id === id);
+        const fallbackStatus: 'approved' | 'rejected' =
+          data?.currentStatus === 'rejected' || /rejected/i.test(errMsg) ? 'rejected' : 'approved';
+        const settledWth: WithdrawalRequest | undefined =
+          data?.withdrawal ||
+          (existing
+            ? {
+                ...existing,
+                status: fallbackStatus,
+                processedAt: existing.processedAt || new Date().toISOString()
+              }
+            : undefined);
+        if (settledWth) {
+          applySettledWithdrawalState(settledWth, data?.user);
+        }
+        addToast(`Withdrawal #${id} is already ${fallbackStatus} — synced.`, 'info');
+        await Promise.all([fetchAdminData(), fetchPublicFeed()]);
+        return true;
+      }
+      addToast(errMsg, 'error');
+      return false;
     } catch (e: any) {
       addToast(e.message || 'Approval failed', 'error');
+      return false;
+    } finally {
+      inFlightAdminOpsRef.current.delete(opKey);
     }
   };
 
-  const rejectWithdrawal = async (id: string, reason: string) => {
+  const rejectWithdrawal = async (id: string, reason: string): Promise<boolean> => {
+    const opKey = `wth:${id}`;
+    if (inFlightAdminOpsRef.current.has(opKey)) return false;
+    inFlightAdminOpsRef.current.add(opKey);
     try {
-      const res = await apiFetch(`/api/admin/withdrawals/${id}/reject`, {
+      const res = await apiFetch(`/api/admin/withdrawals/${encodeURIComponent(id)}/reject`, {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({ reason })
       });
-      if (res.ok) {
+      const data = await parseJsonSafe(res).catch(() => ({}));
+      if (res.ok && data?.withdrawal) {
+        applySettledWithdrawalState(data.withdrawal, data.user);
         addToast(`Withdrawal #${id} rejected. Balance refunded to user.`, 'info');
         await fetchAdminData();
-      } else {
-        const err = await res.json();
-        addToast(err.error || 'Failed to reject withdrawal', 'error');
+        return true;
       }
+      const errMsg = String(data?.error || 'Failed to reject withdrawal');
+      const isAlreadySettled =
+        res.status === 409 ||
+        Boolean(data?.alreadyProcessed) ||
+        /already\s+(approved|rejected)/i.test(errMsg);
+      if (isAlreadySettled) {
+        const existing = allWithdrawals.find((w) => w.id === id);
+        const fallbackStatus: 'approved' | 'rejected' =
+          data?.currentStatus === 'approved' || /approved/i.test(errMsg) ? 'approved' : 'rejected';
+        const settledWth: WithdrawalRequest | undefined =
+          data?.withdrawal ||
+          (existing
+            ? {
+                ...existing,
+                status: fallbackStatus,
+                processedAt: existing.processedAt || new Date().toISOString()
+              }
+            : undefined);
+        if (settledWth) {
+          applySettledWithdrawalState(settledWth, data?.user);
+        }
+        addToast(`Withdrawal #${id} is already ${fallbackStatus} — synced.`, 'info');
+        await fetchAdminData();
+        return true;
+      }
+      addToast(errMsg, 'error');
+      return false;
     } catch (e: any) {
       addToast(e.message || 'Rejection failed', 'error');
+      return false;
+    } finally {
+      inFlightAdminOpsRef.current.delete(opKey);
     }
   };
 
@@ -2797,19 +3124,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     action: 'complete' | 'cancel',
     reason?: string
   ): Promise<boolean> => {
+    const opKey = `ord:${orderId}`;
+    if (inFlightAdminOpsRef.current.has(opKey)) return false;
+    inFlightAdminOpsRef.current.add(opKey);
     try {
       const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(orderId)}/action`, {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({ action, reason })
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok) {
         if (data?.order) {
+          settledOrdersRef.current.set(data.order.id, {
+            item: data.order,
+            expiresAt: Date.now() + 5 * 60 * 1000
+          });
           setAllOrders((prev) => prev.map((o) => (o.id === data.order.id ? data.order : o)));
         }
         if (data?.buyer?.id) {
           setAllUsers((prev) => prev.map((u) => (u.id === data.buyer.id ? data.buyer : u)));
+          setCurrentUser((prev) => (prev?.id === data.buyer.id ? data.buyer : prev));
         }
         addToast(
           action === 'complete'
@@ -2826,6 +3161,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e: any) {
       addToast(e.message || `Failed to ${action} order`, 'error');
       return false;
+    } finally {
+      inFlightAdminOpsRef.current.delete(opKey);
     }
   };
 
@@ -2889,13 +3226,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: getAdminHeaders(),
         body: JSON.stringify(newSettings)
       });
-      const data = await res.json();
-      if (res.ok) {
+      const data = await parseJsonSafe(res).catch(() => ({}));
+      if (res.ok && data?.settings) {
+        settingsOverrideRef.current = {
+          item: data.settings,
+          expiresAt: Date.now() + 5 * 60 * 1000
+        };
         setSettings(data.settings);
         addToast('Settings saved and synced successfully!', 'success');
         return true;
       } else {
-        addToast(data.error || 'Could not save settings', 'error');
+        addToast(data?.error || 'Could not save settings', 'error');
         return false;
       }
     } catch (e: any) {
@@ -3008,35 +3349,65 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const updateBanners = async (newBanners: Banner[]) => {
+  const updateBanners = async (newBanners: Banner[]): Promise<boolean> => {
+    const opKey = 'banners';
+    if (inFlightAdminOpsRef.current.has(opKey)) return false;
+    inFlightAdminOpsRef.current.add(opKey);
     try {
       const res = await apiFetch('/api/admin/banners', {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({ banners: newBanners })
       });
+      const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok) {
-        setBanners(newBanners);
-        addToast('Banners saved and synced to Android app!', 'success');
+        const savedList: Banner[] = Array.isArray(data?.banners) ? data.banners : newBanners;
+        bannerOverrideRef.current = {
+          items: savedList,
+          expiresAt: Date.now() + 5 * 60 * 1000
+        };
+        setBanners(savedList);
+        addToast('Banners saved and synced online!', 'success');
+        return true;
       }
+      addToast(data?.error || 'Could not update banners. Check admin session.', 'error');
+      return false;
     } catch (e: any) {
       addToast(e.message || 'Update banners failed', 'error');
+      return false;
+    } finally {
+      inFlightAdminOpsRef.current.delete(opKey);
     }
   };
 
-  const updateVideoBanners = async (videos: VideoBanner[]) => {
+  const updateVideoBanners = async (videos: VideoBanner[]): Promise<boolean> => {
+    const opKey = 'videos';
+    if (inFlightAdminOpsRef.current.has(opKey)) return false;
+    inFlightAdminOpsRef.current.add(opKey);
     try {
       const res = await apiFetch('/api/admin/videos', {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({ videos })
       });
+      const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok) {
-        setVideoBanners(videos);
-        addToast('Video banners updated and synced to Android app!', 'success');
+        const savedList: VideoBanner[] = Array.isArray(data?.videos) ? data.videos : videos;
+        videoOverrideRef.current = {
+          items: savedList,
+          expiresAt: Date.now() + 5 * 60 * 1000
+        };
+        setVideoBanners(savedList);
+        addToast('Video guides saved and synced online!', 'success');
+        return true;
       }
+      addToast(data?.error || 'Could not update video guides. Check admin session.', 'error');
+      return false;
     } catch (e: any) {
       addToast(e.message || 'Update videos failed', 'error');
+      return false;
+    } finally {
+      inFlightAdminOpsRef.current.delete(opKey);
     }
   };
 

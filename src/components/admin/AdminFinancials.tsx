@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import {
   DepositNetworkConfig,
@@ -499,6 +500,24 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
   const [rejectWthId, setRejectWthId] = useState<string | null>(null);
   const [rejectWthReason, setRejectWthReason] = useState('Suspicious multi-account activity');
 
+  const [processingDepIds, setProcessingDepIds] = useState<Record<string, boolean>>({});
+  const [processingWthIds, setProcessingWthIds] = useState<Record<string, boolean>>({});
+  const [isSubmittingModal, setIsSubmittingModal] = useState(false);
+
+  const handleQuickApproveDeposit = async (depId: string, notes: string) => {
+    if (processingDepIds[depId]) return;
+    setProcessingDepIds((prev) => ({ ...prev, [depId]: true }));
+    try {
+      await approveDeposit(depId, notes);
+    } finally {
+      setProcessingDepIds((prev) => {
+        const next = { ...prev };
+        delete next[depId];
+        return next;
+      });
+    }
+  };
+
   const updateNetworkRow = (id: string, patch: Partial<DepositNetworkConfig>) => {
     setDepositNetworks((prev) =>
       prev.map((net) => (net.id === id ? { ...net, ...patch } : net))
@@ -666,22 +685,61 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
   };
 
   const handleConfirmRejectDeposit = async () => {
-    if (!rejectDepId) return;
-    await rejectDeposit(rejectDepId, rejectDepReason);
-    setRejectDepId(null);
+    if (!rejectDepId || isSubmittingModal) return;
+    setIsSubmittingModal(true);
+    setProcessingDepIds((prev) => ({ ...prev, [rejectDepId]: true }));
+    try {
+      const ok = await rejectDeposit(rejectDepId, rejectDepReason);
+      if (ok) {
+        setRejectDepId(null);
+      }
+    } finally {
+      setProcessingDepIds((prev) => {
+        const next = { ...prev };
+        if (rejectDepId) delete next[rejectDepId];
+        return next;
+      });
+      setIsSubmittingModal(false);
+    }
   };
 
   const handleConfirmApproveWithdrawal = async () => {
-    if (!approveWthId) return;
-    await approveWithdrawal(approveWthId, customTxHash.trim() || undefined);
-    setApproveWthId(null);
-    setCustomTxHash('');
+    if (!approveWthId || isSubmittingModal) return;
+    setIsSubmittingModal(true);
+    setProcessingWthIds((prev) => ({ ...prev, [approveWthId]: true }));
+    try {
+      const ok = await approveWithdrawal(approveWthId, customTxHash.trim() || undefined);
+      if (ok) {
+        setApproveWthId(null);
+        setCustomTxHash('');
+      }
+    } finally {
+      setProcessingWthIds((prev) => {
+        const next = { ...prev };
+        if (approveWthId) delete next[approveWthId];
+        return next;
+      });
+      setIsSubmittingModal(false);
+    }
   };
 
   const handleConfirmRejectWithdrawal = async () => {
-    if (!rejectWthId) return;
-    await rejectWithdrawal(rejectWthId, rejectWthReason);
-    setRejectWthId(null);
+    if (!rejectWthId || isSubmittingModal) return;
+    setIsSubmittingModal(true);
+    setProcessingWthIds((prev) => ({ ...prev, [rejectWthId]: true }));
+    try {
+      const ok = await rejectWithdrawal(rejectWthId, rejectWthReason);
+      if (ok) {
+        setRejectWthId(null);
+      }
+    } finally {
+      setProcessingWthIds((prev) => {
+        const next = { ...prev };
+        if (rejectWthId) delete next[rejectWthId];
+        return next;
+      });
+      setIsSubmittingModal(false);
+    }
   };
 
   const byPendingThenNewest = <T extends { status: string; createdAt: string }>(a: T, b: T) => {
@@ -896,17 +954,19 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
                         <div className="flex items-center space-x-1.5">
                           <button
                             type="button"
+                            disabled={Boolean(processingDepIds[dep.id])}
                             onClick={() => setRejectDepId(dep.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30"
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30 disabled:opacity-50"
                           >
                             Reject
                           </button>
                           <button
                             type="button"
-                            onClick={() => approveDeposit(dep.id, `Verified (${methodLabel})`)}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
+                            disabled={Boolean(processingDepIds[dep.id])}
+                            onClick={() => handleQuickApproveDeposit(dep.id, `Verified (${methodLabel})`)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md disabled:opacity-50"
                           >
-                            Approve ({methodLabel})
+                            {processingDepIds[dep.id] ? 'Processing...' : `Approve (${methodLabel})`}
                           </button>
                         </div>
                       </div>
@@ -1069,16 +1129,20 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
                           {dep.status === 'pending' && (
                             <>
                               <button
+                                type="button"
+                                disabled={Boolean(processingDepIds[dep.id])}
                                 onClick={() => setRejectDepId(dep.id)}
-                                className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30"
+                                className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30 disabled:opacity-50"
                               >
                                 Reject
                               </button>
                               <button
-                                onClick={() => approveDeposit(dep.id, `Verified (${dep.network || 'USDT'})`)}
-                                className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
+                                type="button"
+                                disabled={Boolean(processingDepIds[dep.id])}
+                                onClick={() => handleQuickApproveDeposit(dep.id, `Verified (${dep.network || 'USDT'})`)}
+                                className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md disabled:opacity-50"
                               >
-                                Approve
+                                {processingDepIds[dep.id] ? 'Processing...' : 'Approve'}
                               </button>
                             </>
                           )}
@@ -1202,13 +1266,15 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
                         <div className="flex items-center space-x-1.5">
                           <button
                             type="button"
+                            disabled={Boolean(processingWthIds[wth.id])}
                             onClick={() => setRejectWthId(wth.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30"
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30 disabled:opacity-50"
                           >
                             Reject &amp; Refund
                           </button>
                           <button
                             type="button"
+                            disabled={Boolean(processingWthIds[wth.id])}
                             onClick={() => {
                               setApproveWthId(wth.id);
                               const prefixMap: Record<string, string> = {
@@ -1224,9 +1290,9 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
                                   : `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
                               );
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md disabled:opacity-50"
                           >
-                            Approve ({methodLabel})
+                            {processingWthIds[wth.id] ? 'Processing...' : `Approve (${methodLabel})`}
                           </button>
                         </div>
                       </div>
@@ -1598,12 +1664,16 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
                           {wth.status === 'pending' && (
                             <>
                               <button
+                                type="button"
+                                disabled={Boolean(processingWthIds[wth.id])}
                                 onClick={() => setRejectWthId(wth.id)}
-                                className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30"
+                                className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 text-xs font-bold border border-rose-500/30 disabled:opacity-50"
                               >
                                 Reject &amp; Refund
                               </button>
                               <button
+                                type="button"
+                                disabled={Boolean(processingWthIds[wth.id])}
                                 onClick={() => {
                                   setApproveWthId(wth.id);
                                   const prefixMap: Record<string, string> = {
@@ -1619,9 +1689,11 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
                                       : `0x${Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
                                   );
                                 }}
-                                className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md"
+                                className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-md disabled:opacity-50"
                               >
-                                Approve ({wth.network || wth.methodId || 'Payout'})
+                                {processingWthIds[wth.id]
+                                  ? 'Processing...'
+                                  : `Approve (${wth.network || wth.methodId || 'Payout'})`}
                               </button>
                             </>
                           )}
@@ -3104,198 +3176,222 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
       )}
 
       {/* REJECT DEPOSIT MODAL */}
-      {rejectDepId && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <h3 className="text-sm font-black text-rose-400">Reject Deposit Request #{rejectDepId}</h3>
-            <p className="text-xs text-slate-300">
-              Provide a reason for rejection. This will be visible on the user's mobile deposit ledger.
-            </p>
-            <textarea
-              value={rejectDepReason}
-              onChange={(e) => setRejectDepReason(e.target.value)}
-              rows={3}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-rose-500"
-            />
-            <div className="flex space-x-2">
-              <button
-                onClick={() => setRejectDepId(null)}
-                className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmRejectDeposit}
-                className="flex-1 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs shadow-md"
-              >
-                Confirm Rejection
-              </button>
+      {rejectDepId &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+              <h3 className="text-sm font-black text-rose-400">Reject Deposit Request #{rejectDepId}</h3>
+              <p className="text-xs text-slate-300">
+                Provide a reason for rejection. This will be visible on the user's mobile deposit ledger.
+              </p>
+              <textarea
+                value={rejectDepReason}
+                onChange={(e) => setRejectDepReason(e.target.value)}
+                rows={3}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-rose-500"
+              />
+              <div className="flex space-x-2">
+                <button
+                  type="button"
+                  disabled={isSubmittingModal}
+                  onClick={() => setRejectDepId(null)}
+                  className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingModal}
+                  onClick={handleConfirmRejectDeposit}
+                  className="flex-1 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs shadow-md disabled:opacity-50"
+                >
+                  {isSubmittingModal ? 'Rejecting...' : 'Confirm Rejection'}
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* APPROVE WITHDRAWAL MODAL */}
-      {approveWthId && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center space-x-2.5">
-              {selectedApproveWithdrawal && (
-                <DepositMarketLogo
-                  network={selectedApproveWithdrawal.methodId || selectedApproveWithdrawal.network}
-                  className="w-8 h-8 rounded-lg shrink-0"
-                />
-              )}
-              <h3 className="text-sm font-black text-emerald-400">
-                Approve &amp; Release {selectedApproveWithdrawal?.network || 'USDT'} Payout
-              </h3>
-            </div>
-            <p className="text-xs text-slate-300">
-              Enter the payout transaction reference (TrxID) after releasing funds to the recipient&apos;s account.
-            </p>
-            {selectedApproveWithdrawal && (
-              <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-1.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-slate-400 flex items-center space-x-1.5">
-                    <span>Recipient ({selectedApproveWithdrawal.network})</span>
-                  </span>
-                  <span className="font-bold text-emerald-400 tabular-nums">
-                    Net:{' '}
-                    {selectedApproveWithdrawal.currency === 'BDT' ||
-                    typeof selectedApproveWithdrawal.finalAmountBdt === 'number'
-                      ? `৳${Number(selectedApproveWithdrawal.finalAmountBdt ?? 0).toFixed(2)} BDT`
-                      : `$${selectedApproveWithdrawal.finalAmount.toFixed(2)} USDT`}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[11px] text-amber-300 break-all select-all">
-                    {selectedApproveWithdrawal.toAddress}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCopyWithdrawalAddress(
-                        `modal-${selectedApproveWithdrawal.id}`,
-                        selectedApproveWithdrawal.toAddress
-                      )
-                    }
-                    className={`shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-black flex items-center space-x-1 transition-colors ${
-                      copiedAddressKey === `modal-${selectedApproveWithdrawal.id}`
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                    }`}
-                  >
-                    {copiedAddressKey === `modal-${selectedApproveWithdrawal.id}` ? (
-                      <Check className="w-3.5 h-3.5" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {copiedAddressKey === `modal-${selectedApproveWithdrawal.id}` ? 'Copied' : 'Copy'}
-                    </span>
-                  </button>
-                </div>
+      {approveWthId &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center space-x-2.5">
+                {selectedApproveWithdrawal && (
+                  <DepositMarketLogo
+                    network={selectedApproveWithdrawal.methodId || selectedApproveWithdrawal.network}
+                    className="w-8 h-8 rounded-lg shrink-0"
+                  />
+                )}
+                <h3 className="text-sm font-black text-emerald-400">
+                  Approve &amp; Release {selectedApproveWithdrawal?.network || 'USDT'} Payout
+                </h3>
               </div>
-            )}
-            <div>
-              <label className="text-[11px] font-bold text-slate-400 block mb-1">
-                Payout TrxID / Reference:
-              </label>
-              <input
-                type="text"
-                value={customTxHash}
-                onChange={(e) => setCustomTxHash(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-emerald-400 focus:outline-none focus:border-emerald-500"
-              />
+              <p className="text-xs text-slate-300">
+                Enter the payout transaction reference (TrxID) after releasing funds to the recipient&apos;s account.
+              </p>
+              {selectedApproveWithdrawal && (
+                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-slate-400 flex items-center space-x-1.5">
+                      <span>Recipient ({selectedApproveWithdrawal.network})</span>
+                    </span>
+                    <span className="font-bold text-emerald-400 tabular-nums">
+                      Net:{' '}
+                      {selectedApproveWithdrawal.currency === 'BDT' ||
+                      typeof selectedApproveWithdrawal.finalAmountBdt === 'number'
+                        ? `৳${Number(selectedApproveWithdrawal.finalAmountBdt ?? 0).toFixed(2)} BDT`
+                        : `$${selectedApproveWithdrawal.finalAmount.toFixed(2)} USDT`}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] text-amber-300 break-all select-all">
+                      {selectedApproveWithdrawal.toAddress}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyWithdrawalAddress(
+                          `modal-${selectedApproveWithdrawal.id}`,
+                          selectedApproveWithdrawal.toAddress
+                        )
+                      }
+                      className={`shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-black flex items-center space-x-1 transition-colors ${
+                        copiedAddressKey === `modal-${selectedApproveWithdrawal.id}`
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                      }`}
+                    >
+                      {copiedAddressKey === `modal-${selectedApproveWithdrawal.id}` ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {copiedAddressKey === `modal-${selectedApproveWithdrawal.id}` ? 'Copied' : 'Copy'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div>
+                <label className="text-[11px] font-bold text-slate-400 block mb-1">
+                  Payout TrxID / Reference:
+                </label>
+                <input
+                  type="text"
+                  value={customTxHash}
+                  onChange={(e) => setCustomTxHash(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-emerald-400 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="flex space-x-2">
+                <button
+                  type="button"
+                  disabled={isSubmittingModal}
+                  onClick={() => setApproveWthId(null)}
+                  className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingModal}
+                  onClick={handleConfirmApproveWithdrawal}
+                  className="flex-1 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl text-xs shadow-md disabled:opacity-50"
+                >
+                  {isSubmittingModal ? 'Processing...' : 'Confirm Settlement'}
+                </button>
+              </div>
             </div>
-            <div className="flex space-x-2">
-              <button
-                onClick={() => setApproveWthId(null)}
-                className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmApproveWithdrawal}
-                className="flex-1 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl text-xs shadow-md"
-              >
-                Confirm Settlement
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* REJECT WITHDRAWAL MODAL */}
-      {rejectWthId && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <h3 className="text-sm font-black text-rose-400">Reject Withdrawal & Refund Balance</h3>
-            <p className="text-xs text-slate-300">
-              Rejecting this request will automatically refund the locked funds back into the user's USDT wallet balance immediately.
-            </p>
-            <textarea
-              value={rejectWthReason}
-              onChange={(e) => setRejectWthReason(e.target.value)}
-              rows={3}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-rose-500"
-            />
-            <div className="flex space-x-2">
-              <button
-                onClick={() => setRejectWthId(null)}
-                className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmRejectWithdrawal}
-                className="flex-1 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs shadow-md"
-              >
-                Confirm & Refund User
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* PRODUCT PHOTO ZOOM LIGHTBOX MODAL */}
-      {previewOrderImage && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setPreviewOrderImage(null)}
-        >
-          <div
-            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-white truncate">
-                  {previewOrderImage.title}
-                </div>
-                <div className="text-[10px] font-mono text-cyan-400">
-                  Order: {previewOrderImage.orderId}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewOrderImage(null)}
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center shrink-0"
-                aria-label="Close image preview"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="bg-slate-950 p-3 flex items-center justify-center">
-              <img
-                src={previewOrderImage.image}
-                alt={previewOrderImage.title}
-                referrerPolicy="no-referrer"
-                className="max-h-[70vh] w-auto rounded-xl object-contain"
+      {rejectWthId &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+              <h3 className="text-sm font-black text-rose-400">Reject Withdrawal & Refund Balance</h3>
+              <p className="text-xs text-slate-300">
+                Rejecting this request will automatically refund the locked funds back into the user's USDT wallet balance immediately.
+              </p>
+              <textarea
+                value={rejectWthReason}
+                onChange={(e) => setRejectWthReason(e.target.value)}
+                rows={3}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-rose-500"
               />
+              <div className="flex space-x-2">
+                <button
+                  type="button"
+                  disabled={isSubmittingModal}
+                  onClick={() => setRejectWthId(null)}
+                  className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingModal}
+                  onClick={handleConfirmRejectWithdrawal}
+                  className="flex-1 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs shadow-md disabled:opacity-50"
+                >
+                  {isSubmittingModal ? 'Refunding...' : 'Confirm & Refund User'}
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
+      {/* PRODUCT PHOTO ZOOM LIGHTBOX MODAL */}
+      {previewOrderImage &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setPreviewOrderImage(null)}
+          >
+            <div
+              className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    {previewOrderImage.title}
+                  </div>
+                  <div className="text-[10px] font-mono text-cyan-400">
+                    Order: {previewOrderImage.orderId}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewOrderImage(null)}
+                  className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center shrink-0"
+                  aria-label="Close image preview"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="bg-slate-950 p-3 flex items-center justify-center">
+                <img
+                  src={previewOrderImage.image}
+                  alt={previewOrderImage.title}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[70vh] w-auto rounded-xl object-contain"
+                />
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

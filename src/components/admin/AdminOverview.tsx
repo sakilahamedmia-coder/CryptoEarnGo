@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import {
   TrendingUp,
@@ -136,6 +137,8 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ setActiveTab }) =>
   const [copiedWthId, setCopiedWthId] = useState<string | null>(null);
   const [copiedOrderField, setCopiedOrderField] = useState<string | null>(null);
   const [processingOrderId, setProcessingOrderId] = useState<string | null>(null);
+  const [processingDepIds, setProcessingDepIds] = useState<Record<string, boolean>>({});
+  const [processingWthIds, setProcessingWthIds] = useState<Record<string, boolean>>({});
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [previewOrderImage, setPreviewOrderImage] = useState<{
     image: string;
@@ -143,6 +146,50 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ setActiveTab }) =>
     orderId: string;
   } | null>(null);
   const [failedOrderImgIds, setFailedOrderImgIds] = useState<Record<string, boolean>>({});
+
+  const handleDepositAction = async (
+    depId: string,
+    mode: 'approve' | 'reject',
+    noteOrReason: string
+  ) => {
+    if (processingDepIds[depId]) return;
+    setProcessingDepIds((prev) => ({ ...prev, [depId]: true }));
+    try {
+      if (mode === 'approve') {
+        await approveDeposit(depId, noteOrReason);
+      } else {
+        await rejectDeposit(depId, noteOrReason);
+      }
+    } finally {
+      setProcessingDepIds((prev) => {
+        const next = { ...prev };
+        delete next[depId];
+        return next;
+      });
+    }
+  };
+
+  const handleWithdrawalAction = async (
+    wthId: string,
+    mode: 'approve' | 'reject',
+    reason?: string
+  ) => {
+    if (processingWthIds[wthId]) return;
+    setProcessingWthIds((prev) => ({ ...prev, [wthId]: true }));
+    try {
+      if (mode === 'approve') {
+        await approveWithdrawal(wthId);
+      } else {
+        await rejectWithdrawal(wthId, reason || 'Account under compliance review');
+      }
+    } finally {
+      setProcessingWthIds((prev) => {
+        const next = { ...prev };
+        delete next[wthId];
+        return next;
+      });
+    }
+  };
 
   const handleAdminOrderAction = async (orderId: string, action: 'complete' | 'cancel') => {
     setProcessingOrderId(orderId);
@@ -670,16 +717,20 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ setActiveTab }) =>
                       </div>
                       <div className="flex space-x-2">
                         <button
-                          onClick={() => rejectDeposit(dep.id, 'Invalid TxHash or zero confirmation on BSC')}
-                          className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 font-bold text-xs border border-rose-500/30 transition-colors"
+                          type="button"
+                          disabled={Boolean(processingDepIds[dep.id])}
+                          onClick={() => handleDepositAction(dep.id, 'reject', 'Invalid TxHash or zero confirmation on BSC')}
+                          className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 font-bold text-xs border border-rose-500/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Reject
+                          {processingDepIds[dep.id] ? 'Working...' : 'Reject'}
                         </button>
                         <button
-                          onClick={() => approveDeposit(dep.id, `Verified (${methodLabel})`)}
-                          className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-md transition-colors"
+                          type="button"
+                          disabled={Boolean(processingDepIds[dep.id])}
+                          onClick={() => handleDepositAction(dep.id, 'approve', `Verified (${methodLabel})`)}
+                          className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Approve ({methodLabel})
+                          {processingDepIds[dep.id] ? 'Processing...' : `Approve (${methodLabel})`}
                         </button>
                       </div>
                     </div>
@@ -797,16 +848,20 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ setActiveTab }) =>
                       </div>
                       <div className="flex space-x-2">
                         <button
-                          onClick={() => rejectWithdrawal(wth.id, 'Account under compliance review')}
-                          className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 font-bold text-xs border border-rose-500/30 transition-colors"
+                          type="button"
+                          disabled={Boolean(processingWthIds[wth.id])}
+                          onClick={() => handleWithdrawalAction(wth.id, 'reject', 'Account under compliance review')}
+                          className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 font-bold text-xs border border-rose-500/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Reject & Refund
+                          {processingWthIds[wth.id] ? 'Working...' : 'Reject & Refund'}
                         </button>
                         <button
-                          onClick={() => approveWithdrawal(wth.id)}
-                          className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-md transition-colors"
+                          type="button"
+                          disabled={Boolean(processingWthIds[wth.id])}
+                          onClick={() => handleWithdrawalAction(wth.id, 'approve')}
+                          className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Approve ({methodLabel})
+                          {processingWthIds[wth.id] ? 'Processing...' : `Approve (${methodLabel})`}
                         </button>
                       </div>
                     </div>
@@ -1467,44 +1522,47 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ setActiveTab }) =>
       </div>
 
       {/* Product Photo Zoom Modal */}
-      {previewOrderImage && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setPreviewOrderImage(null)}
-        >
+      {previewOrderImage &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setPreviewOrderImage(null)}
           >
-            <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-white truncate">
-                  {previewOrderImage.title}
+            <div
+              className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    {previewOrderImage.title}
+                  </div>
+                  <div className="text-[10px] font-mono text-cyan-400">
+                    Order: {previewOrderImage.orderId}
+                  </div>
                 </div>
-                <div className="text-[10px] font-mono text-cyan-400">
-                  Order: {previewOrderImage.orderId}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewOrderImage(null)}
+                  className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center shrink-0"
+                  aria-label="Close image preview"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewOrderImage(null)}
-                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center shrink-0"
-                aria-label="Close image preview"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="bg-slate-950 p-3 flex items-center justify-center">
+                <img
+                  src={previewOrderImage.image}
+                  alt={previewOrderImage.title}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[70vh] w-auto rounded-xl object-contain"
+                />
+              </div>
             </div>
-            <div className="bg-slate-950 p-3 flex items-center justify-center">
-              <img
-                src={previewOrderImage.image}
-                alt={previewOrderImage.title}
-                referrerPolicy="no-referrer"
-                className="max-h-[70vh] w-auto rounded-xl object-contain"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

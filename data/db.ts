@@ -3835,6 +3835,10 @@ class DatabaseManager {
     return this.data.deposits;
   }
 
+  public getDepositById(depositId: string): DepositRequest | undefined {
+    return this.data.deposits.find(d => d.id === depositId);
+  }
+
   // --- WITHDRAWALS ---
   public submitWithdrawal(
     userId: string,
@@ -4055,6 +4059,10 @@ class DatabaseManager {
 
   public getAllWithdrawals(): WithdrawalRequest[] {
     return this.data.withdrawals;
+  }
+
+  public getWithdrawalById(withdrawalId: string): WithdrawalRequest | undefined {
+    return this.data.withdrawals.find(w => w.id === withdrawalId);
   }
 
   // --- REWARDS & TASKS ---
@@ -4535,10 +4543,29 @@ class DatabaseManager {
   }
 
   public updateBanners(banners: Banner[]): Banner[] {
-    this.data.banners = banners;
+    if (!Array.isArray(banners)) {
+      throw new Error('Banners payload must be an array.');
+    }
+    const cleanBanners: Banner[] = banners.slice(0, 30).map((b: any, idx: number) => {
+      const title = String(b?.title || 'Special Promotion').trim().slice(0, 120);
+      const imageUrlRaw = String(b?.imageUrl || '').trim();
+      const imageUrl =
+        imageUrlRaw.startsWith('data:image/')
+          ? imageUrlRaw.slice(0, 3_000_000)
+          : imageUrlRaw.slice(0, 1000) || '/assets/aistudio/1796299865391_c76d086f.jpg';
+      return {
+        id: String(b?.id || `ban-${Date.now()}-${idx}`).trim().slice(0, 64),
+        title: title || 'Special Promotion',
+        subtitle: String(b?.subtitle || '').trim().slice(0, 240),
+        imageUrl,
+        badge: b?.badge ? String(b.badge).trim().slice(0, 40) : undefined,
+        linkUrl: b?.linkUrl ? String(b.linkUrl).trim().slice(0, 300) : '/earn'
+      };
+    });
+    this.data.banners = cleanBanners;
     this.save();
-    this.logAudit('BANNERS_UPDATED', `Updated ${banners.length} promotional banners`);
-    this.broadcast('content_updated', { banners });
+    this.logAudit('BANNERS_UPDATED', `Updated ${cleanBanners.length} promotional banners`);
+    this.broadcast('content_updated', { banners: cleanBanners });
     return this.data.banners;
   }
 
@@ -4547,10 +4574,28 @@ class DatabaseManager {
   }
 
   public updateVideoBanners(videos: VideoBanner[]): VideoBanner[] {
-    this.data.videoBanners = videos;
+    if (!Array.isArray(videos)) {
+      throw new Error('Video banners payload must be an array.');
+    }
+    const cleanVideos: VideoBanner[] = videos.slice(0, 30).map((v: any, idx: number) => {
+      const thumbRaw = String(v?.thumbnail || '').trim();
+      const thumbnail =
+        thumbRaw.startsWith('data:image/')
+          ? thumbRaw.slice(0, 3_000_000)
+          : thumbRaw.slice(0, 1000) || '/assets/aistudio/1796299890357_ba019587.jpg';
+      return {
+        id: String(v?.id || `vid-${Date.now()}-${idx}`).trim().slice(0, 64),
+        title: String(v?.title || 'Video Guide').trim().slice(0, 120) || 'Video Guide',
+        description: String(v?.description || '').trim().slice(0, 300),
+        videoUrl: String(v?.videoUrl || '').trim().slice(0, 1000),
+        thumbnail,
+        duration: String(v?.duration || '1:30').trim().slice(0, 20)
+      };
+    });
+    this.data.videoBanners = cleanVideos;
     this.save();
-    this.logAudit('VIDEOS_UPDATED', `Updated ${videos.length} video banners`);
-    this.broadcast('content_updated', { videoBanners: videos });
+    this.logAudit('VIDEOS_UPDATED', `Updated ${cleanVideos.length} video banners`);
+    this.broadcast('content_updated', { videoBanners: cleanVideos });
     return this.data.videoBanners;
   }
 

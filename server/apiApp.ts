@@ -1452,9 +1452,19 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
     try {
       const { notes } = req.body || {};
       const deposit = db.approveDeposit(req.params.id, notes);
-      res.json({ success: true, deposit });
+      res.json({ success: true, deposit, user: db.getUserById(deposit.userId) });
     } catch (err: any) {
-      res.status(400).json({ error: err.message });
+      const existing = db.getDepositById(req.params.id);
+      if (existing && existing.status !== 'pending') {
+        return res.status(409).json({
+          error: err?.message || `Deposit is already ${existing.status}`,
+          alreadyProcessed: true,
+          currentStatus: existing.status,
+          deposit: existing,
+          user: db.getUserById(existing.userId)
+        });
+      }
+      res.status(400).json({ error: err?.message || 'Failed to approve deposit' });
     }
   });
 
@@ -1462,9 +1472,19 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
     try {
       const { reason } = req.body || {};
       const deposit = db.rejectDeposit(req.params.id, reason);
-      res.json({ success: true, deposit });
+      res.json({ success: true, deposit, user: db.getUserById(deposit.userId) });
     } catch (err: any) {
-      res.status(400).json({ error: err.message });
+      const existing = db.getDepositById(req.params.id);
+      if (existing && existing.status !== 'pending') {
+        return res.status(409).json({
+          error: err?.message || `Deposit is already ${existing.status}`,
+          alreadyProcessed: true,
+          currentStatus: existing.status,
+          deposit: existing,
+          user: db.getUserById(existing.userId)
+        });
+      }
+      res.status(400).json({ error: err?.message || 'Failed to reject deposit' });
     }
   });
 
@@ -1476,9 +1496,19 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
     try {
       const { txHash, notes } = req.body || {};
       const withdrawal = db.approveWithdrawal(req.params.id, txHash, notes);
-      res.json({ success: true, withdrawal });
+      res.json({ success: true, withdrawal, user: db.getUserById(withdrawal.userId) });
     } catch (err: any) {
-      res.status(400).json({ error: err.message });
+      const existing = db.getWithdrawalById(req.params.id);
+      if (existing && existing.status !== 'pending') {
+        return res.status(409).json({
+          error: err?.message || `Withdrawal is already ${existing.status}`,
+          alreadyProcessed: true,
+          currentStatus: existing.status,
+          withdrawal: existing,
+          user: db.getUserById(existing.userId)
+        });
+      }
+      res.status(400).json({ error: err?.message || 'Failed to approve withdrawal' });
     }
   });
 
@@ -1486,9 +1516,19 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
     try {
       const { reason } = req.body || {};
       const withdrawal = db.rejectWithdrawal(req.params.id, reason);
-      res.json({ success: true, withdrawal });
+      res.json({ success: true, withdrawal, user: db.getUserById(withdrawal.userId) });
     } catch (err: any) {
-      res.status(400).json({ error: err.message });
+      const existing = db.getWithdrawalById(req.params.id);
+      if (existing && existing.status !== 'pending') {
+        return res.status(409).json({
+          error: err?.message || `Withdrawal is already ${existing.status}`,
+          alreadyProcessed: true,
+          currentStatus: existing.status,
+          withdrawal: existing,
+          user: db.getUserById(existing.userId)
+        });
+      }
+      res.status(400).json({ error: err?.message || 'Failed to reject withdrawal' });
     }
   });
 
@@ -1551,10 +1591,13 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
   app.post('/api/admin/banners', (req: Request, res: Response) => {
     try {
+      if (!Array.isArray(req.body?.banners)) {
+        return res.status(400).json({ error: 'Valid banners array is required.' });
+      }
       const banners = db.updateBanners(req.body.banners);
       res.json({ success: true, banners });
     } catch (err: any) {
-      res.status(400).json({ error: err.message });
+      res.status(400).json({ error: err?.message || 'Failed to update banners' });
     }
   });
 
@@ -1564,10 +1607,13 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
   app.post('/api/admin/videos', (req: Request, res: Response) => {
     try {
+      if (!Array.isArray(req.body?.videos)) {
+        return res.status(400).json({ error: 'Valid videos array is required.' });
+      }
       const videos = db.updateVideoBanners(req.body.videos);
       res.json({ success: true, videos });
     } catch (err: any) {
-      res.status(400).json({ error: err.message });
+      res.status(400).json({ error: err?.message || 'Failed to update video banners' });
     }
   });
 

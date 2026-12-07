@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { apiFetch } from '../../utils/apiTransport';
 import { VerifiedBadge } from '../VerifiedBadge';
@@ -535,53 +536,58 @@ export const AdminUsers: React.FC = () => {
       </div>
 
       {/* BAN CONFIRMATION MODAL */}
-      {banUserTarget && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center space-x-2.5 text-rose-400">
-              <ShieldAlert className="w-6 h-6" />
-              <h3 className="text-base font-black text-white">
-                Ban Account: {banUserTarget.name} ({banUserTarget.id})
-              </h3>
-            </div>
+      {banUserTarget &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center space-x-2.5 text-rose-400">
+                <ShieldAlert className="w-6 h-6" />
+                <h3 className="text-base font-black text-white">
+                  Ban Account: {banUserTarget.name} ({banUserTarget.id})
+                </h3>
+              </div>
 
-            <p className="text-xs text-slate-300">
-              Banning this user will immediately disconnect their session and display a locked lockout screen on their Android app in real-time.
-            </p>
+              <p className="text-xs text-slate-300">
+                Banning this user will immediately disconnect their session and display a locked lockout screen on their Android app in real-time.
+              </p>
 
-            <div className="space-y-1">
-              <label className="text-[11px] font-bold text-slate-400 block">
-                Reason for Ban (Visible on user app):
-              </label>
-              <textarea
-                value={banReason}
-                onChange={(e) => setBanReason(e.target.value)}
-                rows={3}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-rose-500"
-              />
-            </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-400 block">
+                  Reason for Ban (Visible on user app):
+                </label>
+                <textarea
+                  value={banReason}
+                  onChange={(e) => setBanReason(e.target.value)}
+                  rows={3}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-rose-500"
+                />
+              </div>
 
-            <div className="flex space-x-2 pt-2">
-              <button
-                onClick={() => setBanUserTarget(null)}
-                className="flex-1 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmBan}
-                className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-md shadow-rose-600/30"
-              >
-                Confirm & Enforce Ban
-              </button>
+              <div className="flex space-x-2 pt-2">
+                <button
+                  onClick={() => setBanUserTarget(null)}
+                  className="flex-1 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleConfirmBan}
+                  className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-md shadow-rose-600/30"
+                >
+                  Confirm & Enforce Ban
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* USER LEDGER MODAL */}
-      {selectedUserLedger && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+      {selectedUserLedger &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
             <div className="flex items-center justify-between p-4 border-b border-slate-800 bg-slate-950">
               <div className="flex items-center space-x-3">
@@ -695,14 +701,17 @@ export const AdminUsers: React.FC = () => {
                   ))}
                 </div>
               </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* EDIT VERIFIED USER ID MODAL */}
-      {editIdTarget && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+      {editIdTarget &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-amber-500/35 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center space-x-2">
@@ -774,12 +783,15 @@ export const AdminUsers: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
 
       {/* CREATE VERIFIED ACCOUNT MODAL (EMAIL & PASSWORD) */}
-      {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+      {isCreateModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-blue-500/35 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center space-x-2">
@@ -944,8 +956,9 @@ export const AdminUsers: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

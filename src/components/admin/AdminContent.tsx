@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import {
   Image as ImageIcon,
@@ -107,11 +108,21 @@ export const AdminContent: React.FC = () => {
     }
   }, [settings?.whatsappLink, settings?.telegramLink, settings?.announcement]);
 
+  const [isSavingLinks, setIsSavingLinks] = useState(false);
+
   // Banner editing
   const [editingBanner, setEditingBanner] = useState<Partial<Banner> | null>(null);
+  const [isSavingBanner, setIsSavingBanner] = useState(false);
+  const [deletingBannerId, setDeletingBannerId] = useState<string | null>(null);
+  const [isCompressingBanner, setIsCompressingBanner] = useState(false);
+  const bannerFileRef = useRef<HTMLInputElement>(null);
 
   // Video editing
   const [editingVideo, setEditingVideo] = useState<Partial<VideoBanner> | null>(null);
+  const [isSavingVideo, setIsSavingVideo] = useState(false);
+  const [deletingVideoId, setDeletingVideoId] = useState<string | null>(null);
+  const [isCompressingVideoThumb, setIsCompressingVideoThumb] = useState(false);
+  const videoThumbFileRef = useRef<HTMLInputElement>(null);
 
   const handleSaveCompanyInfo = async (e?: React.FormEvent, nextOverride?: CompanyProfileInfo) => {
     e?.preventDefault();
@@ -122,6 +133,7 @@ export const AdminContent: React.FC = () => {
     if (ok) {
       addToast('Company profile & license documents published to all users!', 'success');
     }
+    return ok;
   };
 
   const handleLicenseFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -185,16 +197,62 @@ export const AdminContent: React.FC = () => {
 
   const handleSaveLinks = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateSettings({
-      whatsappLink: whatsappLink.trim(),
-      telegramLink: telegramLink.trim(),
-      announcement: announcement.trim()
-    });
+    if (isSavingLinks) return;
+    setIsSavingLinks(true);
+    try {
+      await updateSettings({
+        whatsappLink: whatsappLink.trim(),
+        telegramLink: telegramLink.trim(),
+        announcement: announcement.trim()
+      });
+    } finally {
+      setIsSavingLinks(false);
+    }
+  };
+
+  const handleBannerFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      addToast('Please select a valid image file (PNG, JPG, WebP).', 'error');
+      return;
+    }
+    try {
+      setIsCompressingBanner(true);
+      const dataUrl = await compressImageToDataUrl(file);
+      setEditingBanner((prev) => ({ ...(prev || {}), imageUrl: dataUrl }));
+      addToast('Banner image loaded cleanly!', 'success');
+    } catch {
+      addToast('Could not read the selected image.', 'error');
+    } finally {
+      setIsCompressingBanner(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleVideoThumbFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      addToast('Please select a valid image file (PNG, JPG, WebP).', 'error');
+      return;
+    }
+    try {
+      setIsCompressingVideoThumb(true);
+      const dataUrl = await compressImageToDataUrl(file);
+      setEditingVideo((prev) => ({ ...(prev || {}), thumbnail: dataUrl }));
+      addToast('Video thumbnail loaded cleanly!', 'success');
+    } catch {
+      addToast('Could not read the selected thumbnail.', 'error');
+    } finally {
+      setIsCompressingVideoThumb(false);
+      e.target.value = '';
+    }
   };
 
   const handleSaveBanner = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingBanner) return;
+    if (!editingBanner || isSavingBanner) return;
 
     let updatedList: Banner[];
     if (editingBanner.id) {
@@ -211,18 +269,31 @@ export const AdminContent: React.FC = () => {
       updatedList = [...banners, newBanner];
     }
 
-    await updateBanners(updatedList);
-    setEditingBanner(null);
+    setIsSavingBanner(true);
+    try {
+      const ok = await updateBanners(updatedList);
+      if (ok) {
+        setEditingBanner(null);
+      }
+    } finally {
+      setIsSavingBanner(false);
+    }
   };
 
   const handleDeleteBanner = async (id: string) => {
-    const updated = banners.filter(b => b.id !== id);
-    await updateBanners(updated);
+    if (deletingBannerId) return;
+    setDeletingBannerId(id);
+    try {
+      const updated = banners.filter(b => b.id !== id);
+      await updateBanners(updated);
+    } finally {
+      setDeletingBannerId(null);
+    }
   };
 
   const handleSaveVideo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingVideo) return;
+    if (!editingVideo || isSavingVideo) return;
 
     let updatedList: VideoBanner[];
     if (editingVideo.id) {
@@ -239,13 +310,26 @@ export const AdminContent: React.FC = () => {
       updatedList = [...videoBanners, newVideo];
     }
 
-    await updateVideoBanners(updatedList);
-    setEditingVideo(null);
+    setIsSavingVideo(true);
+    try {
+      const ok = await updateVideoBanners(updatedList);
+      if (ok) {
+        setEditingVideo(null);
+      }
+    } finally {
+      setIsSavingVideo(false);
+    }
   };
 
   const handleDeleteVideo = async (id: string) => {
-    const updated = videoBanners.filter(v => v.id !== id);
-    await updateVideoBanners(updated);
+    if (deletingVideoId) return;
+    setDeletingVideoId(id);
+    try {
+      const updated = videoBanners.filter(v => v.id !== id);
+      await updateVideoBanners(updated);
+    } finally {
+      setDeletingVideoId(null);
+    }
   };
 
   return (
@@ -270,10 +354,11 @@ export const AdminContent: React.FC = () => {
           </div>
           <button
             type="submit"
-            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 flex items-center space-x-1.5 transition-all"
+            disabled={isSavingLinks}
+            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 flex items-center space-x-1.5 transition-all disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
-            <span>Save Links & Broadcast</span>
+            <span>{isSavingLinks ? 'Saving...' : 'Save Links & Broadcast'}</span>
           </button>
         </div>
 
@@ -582,14 +667,17 @@ export const AdminContent: React.FC = () => {
 
               <div className="p-3 pt-0 flex justify-end space-x-2">
                 <button
+                  type="button"
                   onClick={() => setEditingBanner(ban)}
                   className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-lg border border-slate-700"
                 >
                   Edit
                 </button>
                 <button
+                  type="button"
+                  disabled={deletingBannerId === ban.id}
                   onClick={() => handleDeleteBanner(ban.id)}
-                  className="p-1 bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 rounded-lg"
+                  className="p-1 bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 rounded-lg disabled:opacity-50"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -651,14 +739,17 @@ export const AdminContent: React.FC = () => {
 
               <div className="flex space-x-1.5 shrink-0">
                 <button
+                  type="button"
                   onClick={() => setEditingVideo(vid)}
                   className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-lg border border-slate-700"
                 >
                   Edit
                 </button>
                 <button
+                  type="button"
+                  disabled={deletingVideoId === vid.id}
                   onClick={() => handleDeleteVideo(vid.id)}
-                  className="p-1 bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 rounded-lg"
+                  className="p-1 bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 rounded-lg disabled:opacity-50"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -669,273 +760,386 @@ export const AdminContent: React.FC = () => {
       </div>
 
       {/* EDIT BANNER MODAL */}
-      {editingBanner && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h3 className="text-sm font-bold text-white">Edit Banner</h3>
-              <button onClick={() => setEditingBanner(null)} className="text-slate-400 hover:text-white">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveBanner} className="space-y-3 text-xs">
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">Banner Title</label>
-                <input
-                  type="text"
-                  required
-                  value={editingBanner.title || ''}
-                  onChange={(e) => setEditingBanner({ ...editingBanner, title: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">Subtitle</label>
-                <input
-                  type="text"
-                  value={editingBanner.subtitle || ''}
-                  onChange={(e) => setEditingBanner({ ...editingBanner, subtitle: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">Badge Tag</label>
-                <input
-                  type="text"
-                  value={editingBanner.badge || ''}
-                  onChange={(e) => setEditingBanner({ ...editingBanner, badge: e.target.value })}
-                  placeholder="e.g. HOT, FEATURED, 10% BONUS"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">Image URL</label>
-                <input
-                  type="text"
-                  required
-                  value={editingBanner.imageUrl || ''}
-                  onChange={(e) => setEditingBanner({ ...editingBanner, imageUrl: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div className="flex space-x-2 pt-2">
+      {editingBanner &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h3 className="text-sm font-bold text-white">
+                  {editingBanner.id ? 'Edit Promotional Banner' : 'Add Promotional Banner'}
+                </h3>
                 <button
                   type="button"
                   onClick={() => setEditingBanner(null)}
-                  className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs"
+                  className="text-slate-400 hover:text-white"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl text-xs shadow-md"
-                >
-                  Save & Publish
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <form onSubmit={handleSaveBanner} className="space-y-3 text-xs">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-400 block mb-1">Banner Title</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingBanner.title || ''}
+                    onChange={(e) => setEditingBanner({ ...editingBanner, title: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-400 block mb-1">Subtitle</label>
+                  <input
+                    type="text"
+                    value={editingBanner.subtitle || ''}
+                    onChange={(e) => setEditingBanner({ ...editingBanner, subtitle: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">Badge Tag</label>
+                    <input
+                      type="text"
+                      value={editingBanner.badge || ''}
+                      onChange={(e) => setEditingBanner({ ...editingBanner, badge: e.target.value })}
+                      placeholder="e.g. HOT, FEATURED"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">Tap Destination</label>
+                    <select
+                      value={editingBanner.linkUrl || '/earn'}
+                      onChange={(e) => setEditingBanner({ ...editingBanner, linkUrl: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white"
+                    >
+                      <option value="/earn">Rewards / Home</option>
+                      <option value="/products">Products Store</option>
+                      <option value="/wallet">Wallet (Deposit/Withdraw)</option>
+                      <option value="/profile">User Profile</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <label className="text-[11px] font-bold text-slate-400 block">
+                    Banner Image (Upload from Device or Paste URL)
+                  </label>
+                  <input
+                    ref={bannerFileRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleBannerFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isCompressingBanner}
+                    onClick={() => bannerFileRef.current?.click()}
+                    className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-400 font-bold text-xs flex items-center justify-center space-x-2 transition-colors disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {isCompressingBanner ? 'Processing Image...' : 'Upload Banner Image from Device'}
+                    </span>
+                  </button>
+                  <input
+                    type="text"
+                    required
+                    value={editingBanner.imageUrl || ''}
+                    onChange={(e) => setEditingBanner({ ...editingBanner, imageUrl: e.target.value })}
+                    placeholder="Or paste HTTPS or /assets/ image URL..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono"
+                  />
+                </div>
+                {editingBanner.imageUrl && (
+                  <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+                    <img
+                      src={editingBanner.imageUrl}
+                      alt="Banner preview"
+                      className="w-full h-32 object-cover"
+                    />
+                  </div>
+                )}
+                <div className="flex space-x-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={isSavingBanner}
+                    onClick={() => setEditingBanner(null)}
+                    className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingBanner}
+                    className="flex-1 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl text-xs shadow-md disabled:opacity-50"
+                  >
+                    {isSavingBanner ? 'Saving...' : 'Save & Publish'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* EDIT VIDEO MODAL */}
-      {editingVideo && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h3 className="text-sm font-bold text-white">Edit Video Guide</h3>
-              <button onClick={() => setEditingVideo(null)} className="text-slate-400 hover:text-white">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveVideo} className="space-y-3 text-xs">
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">Video Title</label>
-                <input
-                  type="text"
-                  required
-                  value={editingVideo.title || ''}
-                  onChange={(e) => setEditingVideo({ ...editingVideo, title: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">Description</label>
-                <input
-                  type="text"
-                  value={editingVideo.description || ''}
-                  onChange={(e) => setEditingVideo({ ...editingVideo, description: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">Direct MP4 Video URL</label>
-                <input
-                  type="text"
-                  required
-                  value={editingVideo.videoUrl || ''}
-                  onChange={(e) => setEditingVideo({ ...editingVideo, videoUrl: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">Thumbnail Image URL</label>
-                <input
-                  type="text"
-                  required
-                  value={editingVideo.thumbnail || ''}
-                  onChange={(e) => setEditingVideo({ ...editingVideo, thumbnail: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
-                />
-              </div>
-              <div className="flex space-x-2 pt-2">
+      {editingVideo &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h3 className="text-sm font-bold text-white">
+                  {editingVideo.id ? 'Edit Video Guide' : 'Add Video Guide'}
+                </h3>
                 <button
                   type="button"
                   onClick={() => setEditingVideo(null)}
-                  className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs"
+                  className="text-slate-400 hover:text-white"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl text-xs shadow-md"
-                >
-                  Save & Publish
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <form onSubmit={handleSaveVideo} className="space-y-3 text-xs">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-400 block mb-1">Video Title</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingVideo.title || ''}
+                    onChange={(e) => setEditingVideo({ ...editingVideo, title: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-400 block mb-1">Description</label>
+                  <input
+                    type="text"
+                    value={editingVideo.description || ''}
+                    onChange={(e) => setEditingVideo({ ...editingVideo, description: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="col-span-2">
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">Direct MP4 Video URL</label>
+                    <input
+                      type="text"
+                      required
+                      value={editingVideo.videoUrl || ''}
+                      onChange={(e) => setEditingVideo({ ...editingVideo, videoUrl: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">Duration</label>
+                    <input
+                      type="text"
+                      value={editingVideo.duration || ''}
+                      onChange={(e) => setEditingVideo({ ...editingVideo, duration: e.target.value })}
+                      placeholder="1:30"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <label className="text-[11px] font-bold text-slate-400 block">
+                    Thumbnail Image (Upload from Device or Paste URL)
+                  </label>
+                  <input
+                    ref={videoThumbFileRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleVideoThumbFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isCompressingVideoThumb}
+                    onClick={() => videoThumbFileRef.current?.click()}
+                    className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-400 font-bold text-xs flex items-center justify-center space-x-2 transition-colors disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {isCompressingVideoThumb ? 'Processing Image...' : 'Upload Thumbnail from Device'}
+                    </span>
+                  </button>
+                  <input
+                    type="text"
+                    required
+                    value={editingVideo.thumbnail || ''}
+                    onChange={(e) => setEditingVideo({ ...editingVideo, thumbnail: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono"
+                  />
+                </div>
+                {editingVideo.thumbnail && (
+                  <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+                    <img
+                      src={editingVideo.thumbnail}
+                      alt="Thumbnail preview"
+                      className="w-full h-28 object-cover"
+                    />
+                  </div>
+                )}
+                <div className="flex space-x-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={isSavingVideo}
+                    onClick={() => setEditingVideo(null)}
+                    className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingVideo}
+                    className="flex-1 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl text-xs shadow-md disabled:opacity-50"
+                  >
+                    {isSavingVideo ? 'Saving...' : 'Save & Publish'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* UPLOAD / EDIT COMPANY LICENSE DOCUMENT MODAL */}
-      {editingLicense && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <h3 className="text-sm font-bold text-white flex items-center space-x-2">
-                <FileCheck2 className="w-4 h-4 text-emerald-400" />
-                <span>{editingLicense.id ? 'Edit License Document' : 'Upload Company License Picture'}</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditingLicense(null)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveLicenseDoc} className="space-y-3 text-xs">
-              <div>
-                <label className="text-[11px] font-bold text-slate-400 block mb-1">
-                  Document Title
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editingLicense.title || ''}
-                  onChange={(e) => setEditingLicense({ ...editingLicense, title: e.target.value })}
-                  placeholder="e.g., Certificate of Incorporation / MSB License"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="text-[11px] font-bold text-slate-400 block mb-1">
-                    License / Doc No.
-                  </label>
-                  <input
-                    type="text"
-                    value={editingLicense.documentNumber || ''}
-                    onChange={(e) =>
-                      setEditingLicense({ ...editingLicense, documentNumber: e.target.value })
-                    }
-                    placeholder="REG-2024-001"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] font-bold text-slate-400 block mb-1">
-                    Issuing Authority
-                  </label>
-                  <input
-                    type="text"
-                    value={editingLicense.issuingAuthority || ''}
-                    onChange={(e) =>
-                      setEditingLicense({ ...editingLicense, issuingAuthority: e.target.value })
-                    }
-                    placeholder="ACRA / FinCEN"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
-              {/* Device File Uploader */}
-              <div className="space-y-2">
-                <label className="text-[11px] font-bold text-slate-400 block">
-                  License Picture (Upload from Device or Paste URL)
-                </label>
-                <input
-                  ref={licenseFileRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleLicenseFileChange}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={isCompressingImage}
-                  onClick={() => licenseFileRef.current?.click()}
-                  className="w-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-400 font-bold text-xs flex items-center justify-center space-x-2 transition-colors disabled:opacity-50"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>
-                    {isCompressingImage
-                      ? 'Processing Image...'
-                      : 'Choose License Image from Gallery / Device'}
-                  </span>
-                </button>
-
-                <input
-                  type="text"
-                  value={editingLicense.imageUrl || ''}
-                  onChange={(e) => setEditingLicense({ ...editingLicense, imageUrl: e.target.value })}
-                  placeholder="Or paste direct HTTPS image URL..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              {editingLicense.imageUrl && (
-                <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
-                  <img
-                    src={editingLicense.imageUrl}
-                    alt="License Document Preview"
-                    className="w-full max-h-44 object-contain bg-slate-950"
-                  />
-                </div>
-              )}
-
-              <div className="flex space-x-2 pt-2">
+      {editingLicense &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h3 className="text-sm font-bold text-white flex items-center space-x-2">
+                  <FileCheck2 className="w-4 h-4 text-emerald-400" />
+                  <span>{editingLicense.id ? 'Edit License Document' : 'Upload Company License Picture'}</span>
+                </h3>
                 <button
                   type="button"
                   onClick={() => setEditingLicense(null)}
-                  className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs"
+                  className="text-slate-400 hover:text-white"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl text-xs shadow-md"
-                >
-                  Save &amp; Publish License
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+
+              <form onSubmit={handleSaveLicenseDoc} className="space-y-3 text-xs">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-400 block mb-1">
+                    Document Title
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editingLicense.title || ''}
+                    onChange={(e) => setEditingLicense({ ...editingLicense, title: e.target.value })}
+                    placeholder="e.g., Certificate of Incorporation / MSB License"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">
+                      License / Doc No.
+                    </label>
+                    <input
+                      type="text"
+                      value={editingLicense.documentNumber || ''}
+                      onChange={(e) =>
+                        setEditingLicense({ ...editingLicense, documentNumber: e.target.value })
+                      }
+                      placeholder="REG-2024-001"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">
+                      Issuing Authority
+                    </label>
+                    <input
+                      type="text"
+                      value={editingLicense.issuingAuthority || ''}
+                      onChange={(e) =>
+                        setEditingLicense({ ...editingLicense, issuingAuthority: e.target.value })
+                      }
+                      placeholder="ACRA / FinCEN"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Device File Uploader */}
+                <div className="space-y-2">
+                  <label className="text-[11px] font-bold text-slate-400 block">
+                    License Picture (Upload from Device or Paste URL)
+                  </label>
+                  <input
+                    ref={licenseFileRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleLicenseFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isCompressingImage}
+                    onClick={() => licenseFileRef.current?.click()}
+                    className="w-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-400 font-bold text-xs flex items-center justify-center space-x-2 transition-colors disabled:opacity-50"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>
+                      {isCompressingImage
+                        ? 'Processing Image...'
+                        : 'Choose License Image from Gallery / Device'}
+                    </span>
+                  </button>
+
+                  <input
+                    type="text"
+                    value={editingLicense.imageUrl || ''}
+                    onChange={(e) => setEditingLicense({ ...editingLicense, imageUrl: e.target.value })}
+                    placeholder="Or paste direct HTTPS image URL..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                {editingLicense.imageUrl && (
+                  <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+                    <img
+                      src={editingLicense.imageUrl}
+                      alt="License Document Preview"
+                      className="w-full max-h-44 object-contain bg-slate-950"
+                    />
+                  </div>
+                )}
+
+                <div className="flex space-x-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={isSavingCompany}
+                    onClick={() => setEditingLicense(null)}
+                    className="flex-1 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingCompany}
+                    className="flex-1 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl text-xs shadow-md disabled:opacity-50"
+                  >
+                    {isSavingCompany ? 'Saving...' : 'Save & Publish License'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

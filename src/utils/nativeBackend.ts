@@ -3413,7 +3413,18 @@ class NativeBackendEngine {
         if (method === 'POST' && depApproveMatch) {
           const dep = this.data.deposits.find((d) => d.id === decodeURIComponent(depApproveMatch[1]));
           if (!dep) return json({ error: 'Deposit not found' }, 400);
-          if (dep.status !== 'pending') return json({ error: `Deposit is already ${dep.status}` }, 400);
+          if (dep.status !== 'pending') {
+            return json(
+              {
+                error: `Deposit is already ${dep.status}`,
+                alreadyProcessed: true,
+                currentStatus: dep.status,
+                deposit: dep,
+                user: this.getUserById(dep.userId)
+              },
+              409
+            );
+          }
           const user = this.getUserById(dep.userId);
           if (!user) return json({ error: 'User not found' }, 400);
           const bdtRate = Math.max(1, Number(dep.bdtRate || this.data.settings.bdtExchangeRate || 120));
@@ -3441,19 +3452,32 @@ class NativeBackendEngine {
           this.save();
           this.emit('deposit_updated', { deposit: dep, user });
           this.addNotification(tx, user);
-          return json({ success: true, deposit: dep });
+          return json({ success: true, deposit: dep, user });
         }
 
         const depRejectMatch = pathname.match(/^\/api\/admin\/deposits\/([^/]+)\/reject$/);
         if (method === 'POST' && depRejectMatch) {
           const dep = this.data.deposits.find((d) => d.id === decodeURIComponent(depRejectMatch[1]));
           if (!dep) return json({ error: 'Deposit not found' }, 400);
+          if (dep.status !== 'pending') {
+            return json(
+              {
+                error: `Deposit is already ${dep.status}`,
+                alreadyProcessed: true,
+                currentStatus: dep.status,
+                deposit: dep,
+                user: this.getUserById(dep.userId)
+              },
+              409
+            );
+          }
           dep.status = 'rejected';
           dep.processedAt = new Date().toISOString();
           dep.notes = body?.reason || 'Rejected by Admin.';
           this.save();
-          this.emit('deposit_updated', { deposit: dep });
-          return json({ success: true, deposit: dep });
+          const user = this.getUserById(dep.userId);
+          this.emit('deposit_updated', { deposit: dep, user });
+          return json({ success: true, deposit: dep, user });
         }
 
         if (method === 'GET' && pathname === '/api/admin/withdrawals') {
@@ -3464,7 +3488,18 @@ class NativeBackendEngine {
         if (method === 'POST' && wthApproveMatch) {
           const wth = this.data.withdrawals.find((w) => w.id === decodeURIComponent(wthApproveMatch[1]));
           if (!wth) return json({ error: 'Withdrawal not found' }, 400);
-          if (wth.status !== 'pending') return json({ error: `Withdrawal is already ${wth.status}` }, 400);
+          if (wth.status !== 'pending') {
+            return json(
+              {
+                error: `Withdrawal is already ${wth.status}`,
+                alreadyProcessed: true,
+                currentStatus: wth.status,
+                withdrawal: wth,
+                user: this.getUserById(wth.userId)
+              },
+              409
+            );
+          }
           const user = this.getUserById(wth.userId);
           if (!user) return json({ error: 'User not found' }, 400);
           wth.status = 'approved';
@@ -3506,13 +3541,25 @@ class NativeBackendEngine {
           this.save();
           this.emit('withdrawal_updated', { withdrawal: wth, user });
           this.addNotification(tx, user);
-          return json({ success: true, withdrawal: wth });
+          return json({ success: true, withdrawal: wth, user });
         }
 
         const wthRejectMatch = pathname.match(/^\/api\/admin\/withdrawals\/([^/]+)\/reject$/);
         if (method === 'POST' && wthRejectMatch) {
           const wth = this.data.withdrawals.find((w) => w.id === decodeURIComponent(wthRejectMatch[1]));
           if (!wth) return json({ error: 'Withdrawal not found' }, 400);
+          if (wth.status !== 'pending') {
+            return json(
+              {
+                error: `Withdrawal is already ${wth.status}`,
+                alreadyProcessed: true,
+                currentStatus: wth.status,
+                withdrawal: wth,
+                user: this.getUserById(wth.userId)
+              },
+              409
+            );
+          }
           const user = this.getUserById(wth.userId);
           if (!user) return json({ error: 'User not found' }, 400);
           user.balance = Number((user.balance + wth.amount).toFixed(2));
@@ -3534,7 +3581,7 @@ class NativeBackendEngine {
           });
           this.save();
           this.emit('withdrawal_updated', { withdrawal: wth, user });
-          return json({ success: true, withdrawal: wth });
+          return json({ success: true, withdrawal: wth, user });
         }
 
         if (method === 'GET' && pathname === '/api/admin/transactions') {
@@ -3668,7 +3715,17 @@ class NativeBackendEngine {
         if (pathname === '/api/admin/banners') {
           if (method === 'GET') return json({ banners: this.data.banners });
           if (method === 'POST') {
-            this.data.banners = body?.banners || [];
+            if (!Array.isArray(body?.banners)) {
+              return json({ error: 'Valid banners array is required.' }, 400);
+            }
+            this.data.banners = body.banners.slice(0, 30).map((b: any, idx: number) => ({
+              id: String(b?.id || `ban-${Date.now()}-${idx}`).trim().slice(0, 64),
+              title: String(b?.title || 'Special Promotion').trim().slice(0, 120) || 'Special Promotion',
+              subtitle: String(b?.subtitle || '').trim().slice(0, 240),
+              imageUrl: String(b?.imageUrl || '').trim() || '/assets/aistudio/1796299865391_c76d086f.jpg',
+              badge: b?.badge ? String(b.badge).trim().slice(0, 40) : undefined,
+              linkUrl: b?.linkUrl ? String(b.linkUrl).trim().slice(0, 300) : '/earn'
+            }));
             this.save();
             this.emit('content_updated', { banners: this.data.banners });
             return json({ success: true, banners: this.data.banners });
@@ -3678,7 +3735,17 @@ class NativeBackendEngine {
         if (pathname === '/api/admin/videos') {
           if (method === 'GET') return json({ videos: this.data.videoBanners });
           if (method === 'POST') {
-            this.data.videoBanners = body?.videos || [];
+            if (!Array.isArray(body?.videos)) {
+              return json({ error: 'Valid videos array is required.' }, 400);
+            }
+            this.data.videoBanners = body.videos.slice(0, 30).map((v: any, idx: number) => ({
+              id: String(v?.id || `vid-${Date.now()}-${idx}`).trim().slice(0, 64),
+              title: String(v?.title || 'Video Guide').trim().slice(0, 120) || 'Video Guide',
+              description: String(v?.description || '').trim().slice(0, 300),
+              videoUrl: String(v?.videoUrl || '').trim().slice(0, 1000),
+              thumbnail: String(v?.thumbnail || '').trim() || '/assets/aistudio/1796299890357_ba019587.jpg',
+              duration: String(v?.duration || '1:30').trim().slice(0, 20)
+            }));
             this.save();
             this.emit('content_updated', { videoBanners: this.data.videoBanners });
             return json({ success: true, videos: this.data.videoBanners });
