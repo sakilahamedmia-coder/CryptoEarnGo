@@ -229,6 +229,25 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidUserWallet(data, uid) {
+      return data.keys().hasAll(['uid', 'cegUserId', 'balance', 'totalDeposited', 'totalWithdrawn', 'totalEarned', 'stateSeq', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'cegUserId', 'balance', 'totalDeposited', 'totalWithdrawn', 'totalEarned',
+          'stateSeq', 'walletToken', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == uid &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.cegUserId is string && data.cegUserId.size() >= 3 && data.cegUserId.size() <= 32 &&
+        data.cegUserId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.balance is number && data.balance >= 0 && data.balance <= 10000000 &&
+        data.totalDeposited is number && data.totalDeposited >= 0 && data.totalDeposited <= 10000000 &&
+        data.totalWithdrawn is number && data.totalWithdrawn >= 0 && data.totalWithdrawn <= 10000000 &&
+        data.totalEarned is number && data.totalEarned >= 0 && data.totalEarned <= 10000000 &&
+        data.stateSeq is number && data.stateSeq >= 0 &&
+        (!('walletToken' in data) || (data.walletToken is string && data.walletToken.size() <= 2048)) &&
+        data.updatedAt is timestamp;
+    }
+
     // Boot connectivity probe document (non-PII sentinel)
     match /test/connection {
       allow get: if true;
@@ -448,6 +467,43 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         existing().status == 'pending';
       allow delete: if isAdmin() && isValidId(withdrawalId);
+    }
+
+    // Real-Time Synchronized User Wallets (Owner cannot self-credit; Admin settles credits/refunds)
+    match /user_wallets/{uid} {
+      allow get: if isValidId(uid) && ((isVerifiedUser() && isOwner(uid)) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidUserWallet(incoming(), uid) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            incoming().balance == 0 &&
+            incoming().totalDeposited == 0 &&
+            incoming().totalWithdrawn == 0 &&
+            incoming().totalEarned == 0
+          )
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        isValidUserWallet(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            incoming().balance <= existing().balance &&
+            incoming().totalDeposited == existing().totalDeposited &&
+            incoming().totalWithdrawn == existing().totalWithdrawn &&
+            incoming().totalEarned == existing().totalEarned &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'stateSeq', 'walletToken', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid);
     }
   }
 }

@@ -49,6 +49,8 @@ export interface User {
   };
   createdAt: string;
   lastLoginAt: string;
+  stateSeq?: number;
+  stateAt?: number;
 }
 
 export interface ProductCustomOptionGroup {
@@ -117,6 +119,8 @@ export interface Order {
   escrowStatus?: 'none' | 'held' | 'released' | 'refunded';
   settledAt?: string;
   createdAt: string;
+  firebaseUid?: string;
+  proofToken?: string;
 }
 
 export interface ProductComment {
@@ -163,6 +167,8 @@ export interface DepositRequest {
   notes?: string;
   createdAt: string;
   processedAt?: string;
+  firebaseUid?: string;
+  proofToken?: string;
 }
 
 export type WithdrawalStatus = 'pending' | 'approved' | 'rejected';
@@ -203,6 +209,8 @@ export interface WithdrawalRequest {
   notes?: string;
   createdAt: string;
   processedAt?: string;
+  firebaseUid?: string;
+  proofToken?: string;
 }
 
 export type TransactionType =

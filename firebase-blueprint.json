@@ -462,6 +462,39 @@
         }
       },
       "required": ["id", "uid", "cegUserId", "userName", "amount", "toAddress", "network", "status", "createdAt", "updatedAt"]
+    },
+    "UserWallet": {
+      "title": "UserWallet",
+      "description": "Synchronized user wallet balances and verified state sequence counters.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cegUserId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "balance": { "type": "number" },
+        "totalDeposited": { "type": "number" },
+        "totalWithdrawn": { "type": "number" },
+        "totalEarned": { "type": "number" },
+        "stateSeq": { "type": "number" },
+        "walletToken": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "cegUserId", "balance", "totalDeposited", "totalWithdrawn", "totalEarned", "stateSeq", "updatedAt"]
     }
   },
   "firestore": {
@@ -504,6 +537,10 @@
     "/withdrawals/{withdrawalId}": {
       "schema": { "$ref": "#/entities/WithdrawalRecord" },
       "description": "Verified withdrawal queue synchronized with Admin Panel"
+    },
+    "/user_wallets/{uid}": {
+      "schema": { "$ref": "#/entities/UserWallet" },
+      "description": "Real-time synchronized user wallet balances and verified state tokens"
     }
   }
 }

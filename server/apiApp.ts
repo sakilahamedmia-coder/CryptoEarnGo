@@ -648,7 +648,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       if (whatsappNumber !== undefined) updates.whatsappNumber = whatsappNumber;
       if (telegramLink !== undefined) updates.telegramLink = telegramLink;
       const updated = db.updateUserProfile(req.params.userId, updates);
-      res.json({ user: updated });
+      res.json({ user: updated, userSessionToken: db.issueUserSessionToken(updated) });
     } catch (err: any) {
       res.status(400).json({ error: err.message });
     }
@@ -859,7 +859,14 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         quantity,
         selectedOptions
       });
-      res.json({ success: true, ...result });
+      const updatedUser = db.getUserById(userId);
+      res.json({
+        success: true,
+        ...result,
+        ...(updatedUser
+          ? { user: updatedUser, userSessionToken: db.issueUserSessionToken(updatedUser) }
+          : {})
+      });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Purchase failed' });
     }
@@ -877,7 +884,14 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         return res.status(400).json({ error: 'userId and orderId are required' });
       }
       const result = db.claimProductDailyReward(userId, orderId);
-      res.json({ success: true, ...result });
+      const updatedUser = db.getUserById(userId);
+      res.json({
+        success: true,
+        ...result,
+        ...(updatedUser
+          ? { user: updatedUser, userSessionToken: db.issueUserSessionToken(updatedUser) }
+          : {})
+      });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Product daily claim failed' });
     }
@@ -1102,7 +1116,11 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         return res.status(400).json({ error: 'Invalid action. Use "complete" or "cancel".' });
       }
       const result = db.resolveSellerOrder(sellerId, req.params.orderId, action);
-      res.json({ success: true, ...result });
+      res.json({
+        success: true,
+        ...result,
+        ...(result.seller ? { userSessionToken: db.issueUserSessionToken(result.seller) } : {})
+      });
     } catch (err: any) {
       const msg = err?.message || 'Could not process seller order action';
       const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
@@ -1129,7 +1147,14 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       }
       const networkStr = typeof network === 'string' && network.trim() ? network.trim() : undefined;
       const deposit = db.submitDeposit(userId, numAmount, txHash, networkStr);
-      res.json({ success: true, deposit });
+      const updatedUser = db.getUserById(deposit.userId);
+      res.json({
+        success: true,
+        deposit,
+        ...(updatedUser
+          ? { user: updatedUser, userSessionToken: db.issueUserSessionToken(updatedUser) }
+          : {})
+      });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Deposit submission failed' });
     }
@@ -1154,7 +1179,14 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       }
       const methodStr = typeof methodId === 'string' && methodId.trim() ? methodId.trim() : undefined;
       const withdrawal = db.submitWithdrawal(userId, numAmount, toAddress, methodStr);
-      res.json({ success: true, withdrawal });
+      const updatedUser = db.getUserById(withdrawal.userId);
+      res.json({
+        success: true,
+        withdrawal,
+        ...(updatedUser
+          ? { user: updatedUser, userSessionToken: db.issueUserSessionToken(updatedUser) }
+          : {})
+      });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Withdrawal submission failed' });
     }
@@ -1180,7 +1212,14 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         return res.status(400).json({ error: 'userId is required' });
       }
       const result = db.claimDailyReward(userId);
-      res.json({ success: true, ...result });
+      const updatedUser = db.getUserById(userId);
+      res.json({
+        success: true,
+        ...result,
+        ...(updatedUser
+          ? { user: updatedUser, userSessionToken: db.issueUserSessionToken(updatedUser) }
+          : {})
+      });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Daily claim failed' });
     }
@@ -1197,7 +1236,14 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         return res.status(400).json({ error: 'userId is required' });
       }
       const result = db.claimTaskReward(userId, taskId);
-      res.json({ success: true, ...result });
+      const updatedUser = db.getUserById(userId);
+      res.json({
+        success: true,
+        ...result,
+        ...(updatedUser
+          ? { user: updatedUser, userSessionToken: db.issueUserSessionToken(updatedUser) }
+          : {})
+      });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Claim failed' });
     }
@@ -1250,6 +1296,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       res.json({
         success: true,
         user,
+        userSessionToken: db.issueUserSessionToken(user),
         referrerName: referrer.name,
         referrerId: referrer.id,
         referralCode: referrer.referralCode,
@@ -1445,9 +1492,16 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       if (!action) {
         return res.status(400).json({ error: 'Valid action ("complete" or "cancel") is required.' });
       }
+      if (req.body?.snapshot) {
+        db.importPendingOrderFromSnapshot(req.body.snapshot, req.body.userSnapshot);
+      }
       const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : undefined;
       const result = db.resolveAdminOrder(req.params.id, action, reason);
-      res.json({ success: true, ...result });
+      res.json({
+        success: true,
+        ...result,
+        ...(result.buyer ? { targetUserSessionToken: db.issueUserSessionToken(result.buyer) } : {})
+      });
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Could not update order status' });
     }
@@ -1459,18 +1513,29 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
   app.post('/api/admin/deposits/:id/approve', (req: Request, res: Response) => {
     try {
-      const { notes } = req.body || {};
+      const { notes, snapshot, userSnapshot } = req.body || {};
+      if (snapshot) {
+        db.importPendingDepositFromSnapshot(snapshot, userSnapshot);
+      }
       const deposit = db.approveDeposit(req.params.id, notes);
-      res.json({ success: true, deposit, user: db.getUserById(deposit.userId) });
+      const affectedUser = db.getUserById(deposit.userId);
+      res.json({
+        success: true,
+        deposit,
+        user: affectedUser,
+        ...(affectedUser ? { targetUserSessionToken: db.issueUserSessionToken(affectedUser) } : {})
+      });
     } catch (err: any) {
       const existing = db.getDepositById(req.params.id);
       if (existing && existing.status !== 'pending') {
+        const existingUser = db.getUserById(existing.userId);
         return res.status(409).json({
           error: err?.message || `Deposit is already ${existing.status}`,
           alreadyProcessed: true,
           currentStatus: existing.status,
           deposit: existing,
-          user: db.getUserById(existing.userId)
+          user: existingUser,
+          ...(existingUser ? { targetUserSessionToken: db.issueUserSessionToken(existingUser) } : {})
         });
       }
       res.status(400).json({ error: err?.message || 'Failed to approve deposit' });
@@ -1479,18 +1544,29 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
   app.post('/api/admin/deposits/:id/reject', (req: Request, res: Response) => {
     try {
-      const { reason } = req.body || {};
+      const { reason, snapshot, userSnapshot } = req.body || {};
+      if (snapshot) {
+        db.importPendingDepositFromSnapshot(snapshot, userSnapshot);
+      }
       const deposit = db.rejectDeposit(req.params.id, reason);
-      res.json({ success: true, deposit, user: db.getUserById(deposit.userId) });
+      const affectedUser = db.getUserById(deposit.userId);
+      res.json({
+        success: true,
+        deposit,
+        user: affectedUser,
+        ...(affectedUser ? { targetUserSessionToken: db.issueUserSessionToken(affectedUser) } : {})
+      });
     } catch (err: any) {
       const existing = db.getDepositById(req.params.id);
       if (existing && existing.status !== 'pending') {
+        const existingUser = db.getUserById(existing.userId);
         return res.status(409).json({
           error: err?.message || `Deposit is already ${existing.status}`,
           alreadyProcessed: true,
           currentStatus: existing.status,
           deposit: existing,
-          user: db.getUserById(existing.userId)
+          user: existingUser,
+          ...(existingUser ? { targetUserSessionToken: db.issueUserSessionToken(existingUser) } : {})
         });
       }
       res.status(400).json({ error: err?.message || 'Failed to reject deposit' });
@@ -1503,18 +1579,29 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
   app.post('/api/admin/withdrawals/:id/approve', (req: Request, res: Response) => {
     try {
-      const { txHash, notes } = req.body || {};
+      const { txHash, notes, snapshot, userSnapshot } = req.body || {};
+      if (snapshot) {
+        db.importPendingWithdrawalFromSnapshot(snapshot, userSnapshot);
+      }
       const withdrawal = db.approveWithdrawal(req.params.id, txHash, notes);
-      res.json({ success: true, withdrawal, user: db.getUserById(withdrawal.userId) });
+      const affectedUser = db.getUserById(withdrawal.userId);
+      res.json({
+        success: true,
+        withdrawal,
+        user: affectedUser,
+        ...(affectedUser ? { targetUserSessionToken: db.issueUserSessionToken(affectedUser) } : {})
+      });
     } catch (err: any) {
       const existing = db.getWithdrawalById(req.params.id);
       if (existing && existing.status !== 'pending') {
+        const existingUser = db.getUserById(existing.userId);
         return res.status(409).json({
           error: err?.message || `Withdrawal is already ${existing.status}`,
           alreadyProcessed: true,
           currentStatus: existing.status,
           withdrawal: existing,
-          user: db.getUserById(existing.userId)
+          user: existingUser,
+          ...(existingUser ? { targetUserSessionToken: db.issueUserSessionToken(existingUser) } : {})
         });
       }
       res.status(400).json({ error: err?.message || 'Failed to approve withdrawal' });
@@ -1523,18 +1610,29 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
   app.post('/api/admin/withdrawals/:id/reject', (req: Request, res: Response) => {
     try {
-      const { reason } = req.body || {};
+      const { reason, snapshot, userSnapshot } = req.body || {};
+      if (snapshot) {
+        db.importPendingWithdrawalFromSnapshot(snapshot, userSnapshot);
+      }
       const withdrawal = db.rejectWithdrawal(req.params.id, reason);
-      res.json({ success: true, withdrawal, user: db.getUserById(withdrawal.userId) });
+      const affectedUser = db.getUserById(withdrawal.userId);
+      res.json({
+        success: true,
+        withdrawal,
+        user: affectedUser,
+        ...(affectedUser ? { targetUserSessionToken: db.issueUserSessionToken(affectedUser) } : {})
+      });
     } catch (err: any) {
       const existing = db.getWithdrawalById(req.params.id);
       if (existing && existing.status !== 'pending') {
+        const existingUser = db.getUserById(existing.userId);
         return res.status(409).json({
           error: err?.message || `Withdrawal is already ${existing.status}`,
           alreadyProcessed: true,
           currentStatus: existing.status,
           withdrawal: existing,
-          user: db.getUserById(existing.userId)
+          user: existingUser,
+          ...(existingUser ? { targetUserSessionToken: db.issueUserSessionToken(existingUser) } : {})
         });
       }
       res.status(400).json({ error: err?.message || 'Failed to reject withdrawal' });

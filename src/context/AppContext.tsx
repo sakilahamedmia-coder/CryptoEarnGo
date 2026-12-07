@@ -60,10 +60,12 @@ import {
   syncDepositToFirestore,
   syncWithdrawalToFirestore,
   syncOrderToFirestore,
+  syncUserWalletToFirestore,
   subscribeFirestorePublicSync,
   subscribeFirestoreAdminQueue,
   subscribeFirestoreUserActivity,
-  isFirebaseAdminEmail
+  isFirebaseAdminEmail,
+  type FirestoreUserWallet
 } from '../lib/firebase';
 
 async function parseJsonSafe(res: Response): Promise<any> {
@@ -162,6 +164,344 @@ function persistUserSession(userOrId: User | string | null, sessionToken?: strin
   } catch {
     // ignore storage errors
   }
+}
+
+function getUserStateSeq(user: User | null | undefined): number {
+  if (!user) return 0;
+  const raw = Number(user.stateSeq);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+}
+
+function getUserStateAt(user: User | null | undefined): number {
+  if (!user) return 0;
+  const raw = Number(user.stateAt);
+  if (Number.isFinite(raw) && raw > 0) return raw;
+  const fallback = new Date(user.lastLoginAt || user.createdAt || 0).getTime();
+  return Number.isFinite(fallback) && fallback > 0 ? fallback : 0;
+}
+
+function pickNewerUser(
+  prev: User | null | undefined,
+  incoming: User | null | undefined,
+  splitMode: boolean
+): User | null {
+  if (!incoming) return prev || null;
+  if (!prev) return incoming;
+  if (prev.id !== incoming.id) return incoming;
+
+  const prevSeq = getUserStateSeq(prev);
+  const inSeq = getUserStateSeq(incoming);
+
+  // Offline nativeBackend doesn't set stateSeq (both 0)
+  if (prevSeq === 0 && inSeq === 0) {
+    return incoming;
+  }
+
+  // Protect legacy persisted snapshots (prevSeq === 0 with positive ledger) from cold container zeroes
+  if (
+    prevSeq === 0 &&
+    inSeq === 1 &&
+    ((prev.balance || 0) > 0 || (prev.totalDeposited || 0) > 0 || (prev.totalEarned || 0) > 0) &&
+    (incoming.balance || 0) === 0 &&
+    (incoming.totalDeposited || 0) === 0 &&
+    (incoming.totalEarned || 0) === 0
+  ) {
+    return { ...incoming, ...prev, stateSeq: 1, stateAt: Math.max(getUserStateAt(prev), getUserStateAt(incoming)) };
+  }
+
+  if (!splitMode && inSeq >= prevSeq) {
+    return incoming;
+  }
+
+  if (inSeq < prevSeq) {
+    return {
+      ...prev,
+      referralCount: Math.max(prev.referralCount || 0, incoming.referralCount || 0)
+    };
+  }
+
+  if (inSeq === prevSeq) {
+    const prevAt = getUserStateAt(prev);
+    const inAt = getUserStateAt(incoming);
+    if (inAt < prevAt) {
+      return {
+        ...prev,
+        referralCount: Math.max(prev.referralCount || 0, incoming.referralCount || 0)
+      };
+    }
+    if (inAt === prevAt) {
+      const prevFootprint =
+        Number(prev.totalDeposited || 0) +
+        Number(prev.totalWithdrawn || 0) +
+        Number(prev.totalEarned || 0) +
+        Number(prev.balance || 0);
+      const inFootprint =
+        Number(incoming.totalDeposited || 0) +
+        Number(incoming.totalWithdrawn || 0) +
+        Number(incoming.totalEarned || 0) +
+        Number(incoming.balance || 0);
+      if (inFootprint < prevFootprint) {
+        return {
+          ...prev,
+          referralCount: Math.max(prev.referralCount || 0, incoming.referralCount || 0)
+        };
+      }
+    }
+  }
+
+  return incoming;
+}
+
+function mergeDepositsList(
+  prev: DepositRequest[],
+  incoming: DepositRequest[],
+  settledMap: Map<string, { item: DepositRequest; expiresAt: number }>,
+  unionPrev: boolean
+): DepositRequest[] {
+  const now = Date.now();
+  const rank = (s?: string) => (s === 'approved' || s === 'rejected' ? 3 : 1);
+  const map = new Map<string, DepositRequest>();
+
+  if (unionPrev) {
+    for (const item of prev) {
+      if (item?.id) map.set(item.id, item);
+    }
+  }
+
+  for (const dep of incoming) {
+    if (!dep?.id) continue;
+    const settled = settledMap.get(dep.id);
+    let candidate = dep;
+    if (settled) {
+      if (dep.status !== 'pending' || settled.expiresAt <= now) {
+        settledMap.delete(dep.id);
+      } else {
+        candidate = { ...dep, ...settled.item };
+      }
+    }
+    const existing = map.get(candidate.id);
+    if (!existing) {
+      map.set(candidate.id, candidate);
+    } else {
+      const candRank = rank(candidate.status);
+      const exRank = rank(existing.status);
+      if (candRank > exRank) {
+        map.set(candidate.id, {
+          ...existing,
+          ...candidate,
+          firebaseUid: candidate.firebaseUid || existing.firebaseUid,
+          proofToken: candidate.proofToken || existing.proofToken
+        });
+      } else if (candRank < exRank) {
+        map.set(candidate.id, {
+          ...candidate,
+          ...existing,
+          firebaseUid: existing.firebaseUid || candidate.firebaseUid,
+          proofToken: existing.proofToken || candidate.proofToken
+        });
+      } else {
+        map.set(candidate.id, {
+          ...existing,
+          ...candidate,
+          firebaseUid: candidate.firebaseUid || existing.firebaseUid,
+          proofToken: candidate.proofToken || existing.proofToken
+        });
+      }
+    }
+  }
+
+  // Re-apply active settled overrides if missing from incoming
+  for (const [id, entry] of settledMap.entries()) {
+    if (entry.expiresAt <= now) {
+      settledMap.delete(id);
+      continue;
+    }
+    const cur = map.get(id);
+    if (!cur || cur.status === 'pending') {
+      map.set(id, cur ? { ...cur, ...entry.item } : entry.item);
+    }
+  }
+
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+function mergeWithdrawalsList(
+  prev: WithdrawalRequest[],
+  incoming: WithdrawalRequest[],
+  settledMap: Map<string, { item: WithdrawalRequest; expiresAt: number }>,
+  unionPrev: boolean
+): WithdrawalRequest[] {
+  const now = Date.now();
+  const rank = (s?: string) => (s === 'approved' || s === 'rejected' ? 3 : 1);
+  const map = new Map<string, WithdrawalRequest>();
+
+  if (unionPrev) {
+    for (const item of prev) {
+      if (item?.id) map.set(item.id, item);
+    }
+  }
+
+  for (const wth of incoming) {
+    if (!wth?.id) continue;
+    const settled = settledMap.get(wth.id);
+    let candidate = wth;
+    if (settled) {
+      if (wth.status !== 'pending' || settled.expiresAt <= now) {
+        settledMap.delete(wth.id);
+      } else {
+        candidate = { ...wth, ...settled.item };
+      }
+    }
+    const existing = map.get(candidate.id);
+    if (!existing) {
+      map.set(candidate.id, candidate);
+    } else {
+      const candRank = rank(candidate.status);
+      const exRank = rank(existing.status);
+      if (candRank > exRank) {
+        map.set(candidate.id, {
+          ...existing,
+          ...candidate,
+          firebaseUid: candidate.firebaseUid || existing.firebaseUid,
+          proofToken: candidate.proofToken || existing.proofToken
+        });
+      } else if (candRank < exRank) {
+        map.set(candidate.id, {
+          ...candidate,
+          ...existing,
+          firebaseUid: existing.firebaseUid || candidate.firebaseUid,
+          proofToken: existing.proofToken || candidate.proofToken
+        });
+      } else {
+        map.set(candidate.id, {
+          ...existing,
+          ...candidate,
+          firebaseUid: candidate.firebaseUid || existing.firebaseUid,
+          proofToken: candidate.proofToken || existing.proofToken
+        });
+      }
+    }
+  }
+
+  for (const [id, entry] of settledMap.entries()) {
+    if (entry.expiresAt <= now) {
+      settledMap.delete(id);
+      continue;
+    }
+    const cur = map.get(id);
+    if (!cur || cur.status === 'pending') {
+      map.set(id, cur ? { ...cur, ...entry.item } : entry.item);
+    }
+  }
+
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+function mergeOrdersList(
+  prev: Order[],
+  incoming: Order[],
+  settledMap: Map<string, { item: Order; expiresAt: number }>,
+  unionPrev: boolean
+): Order[] {
+  const now = Date.now();
+  const rank = (s?: string) => (s === 'completed' || s === 'cancelled' ? 3 : 1);
+  const map = new Map<string, Order>();
+
+  if (unionPrev) {
+    for (const item of prev) {
+      if (item?.id) map.set(item.id, item);
+    }
+  }
+
+  for (const ord of incoming) {
+    if (!ord?.id) continue;
+    const settled = settledMap.get(ord.id);
+    let candidate = ord;
+    if (settled) {
+      if (ord.status !== 'processing' || settled.expiresAt <= now) {
+        settledMap.delete(ord.id);
+      } else {
+        candidate = { ...ord, ...settled.item };
+      }
+    }
+    const existing = map.get(candidate.id);
+    if (!existing) {
+      map.set(candidate.id, candidate);
+    } else {
+      const candRank = rank(candidate.status);
+      const exRank = rank(existing.status);
+      const base = candRank >= exRank ? { ...existing, ...candidate } : { ...candidate, ...existing };
+      map.set(candidate.id, {
+        ...base,
+        daysClaimed: Math.max(existing.daysClaimed || 0, candidate.daysClaimed || 0),
+        totalEarnedFromOrder: Math.max(
+          existing.totalEarnedFromOrder || 0,
+          candidate.totalEarnedFromOrder || 0
+        ),
+        proofToken: candidate.proofToken || existing.proofToken
+      });
+    }
+  }
+
+  for (const [id, entry] of settledMap.entries()) {
+    if (entry.expiresAt <= now) {
+      settledMap.delete(id);
+      continue;
+    }
+    const cur = map.get(id);
+    if (!cur || cur.status === 'processing') {
+      map.set(id, cur ? { ...cur, ...entry.item } : entry.item);
+    }
+  }
+
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+function mergeTransactionsList(
+  prev: Transaction[],
+  incoming: Transaction[],
+  unionPrev: boolean
+): Transaction[] {
+  const rank = (s?: string) => (s === 'completed' || s === 'rejected' ? 3 : 1);
+  const map = new Map<string, Transaction>();
+  if (unionPrev) {
+    for (const t of prev) {
+      if (t?.id) map.set(t.id, t);
+    }
+  }
+  for (const tx of incoming) {
+    if (!tx?.id) continue;
+    const existing = map.get(tx.id);
+    if (!existing) {
+      map.set(tx.id, tx);
+    } else {
+      map.set(tx.id, rank(tx.status) >= rank(existing.status) ? { ...existing, ...tx } : { ...tx, ...existing });
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+function mergeUsersList(prev: User[], incoming: User[], unionPrev: boolean): User[] {
+  const map = new Map<string, User>();
+  if (unionPrev) {
+    for (const u of prev) {
+      if (u?.id) map.set(u.id, u);
+    }
+  }
+  for (const u of incoming) {
+    if (!u?.id) continue;
+    const existing = map.get(u.id);
+    map.set(u.id, existing ? (pickNewerUser(existing, u, true) || u) : u);
+  }
+  return Array.from(map.values());
 }
 
 export interface NotificationProvidersStatus {
@@ -488,7 +828,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [adminNotificationLogs, setAdminNotificationLogs] = useState<NotificationLog[]>([]);
 
-  const cloudConfiguredRef = useRef<boolean>(true);
+  const cloudConfiguredRef = useRef<boolean>(false);
+  const latestUserStateRef = useRef<User | null>(loadPersistedUserSnapshot());
   const healthCheckedRef = useRef<boolean>(false);
   const inFlightAdminOpsRef = useRef<Set<string>>(new Set());
   const recentToastRef = useRef<Map<string, number>>(new Map());
@@ -498,6 +839,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const bannerOverrideRef = useRef<{ items: Banner[]; expiresAt: number } | null>(null);
   const videoOverrideRef = useRef<{ items: VideoBanner[]; expiresAt: number } | null>(null);
   const settingsOverrideRef = useRef<{ item: SystemSettings; expiresAt: number } | null>(null);
+
+  const applyUserStateUpdate = useCallback(
+    (
+      incomingUser: User | null | undefined,
+      sessionToken?: string | null,
+      options?: { force?: boolean }
+    ): User | null => {
+      if (!incomingUser) return latestUserStateRef.current;
+      if (!options?.force && typeof window !== 'undefined' && localStorage.getItem(LOGGED_OUT_KEY) === '1') {
+        return null;
+      }
+      const prev = latestUserStateRef.current;
+      const shouldForce = Boolean(options?.force) && (!prev || prev.id !== incomingUser.id);
+      const next = shouldForce
+        ? incomingUser
+        : pickNewerUser(prev, incomingUser, !cloudConfiguredRef.current) || incomingUser;
+      const acceptedIncoming = next === incomingUser || next.id !== prev?.id;
+      latestUserStateRef.current = next;
+      setCurrentUser(next);
+      persistUserSession(next, acceptedIncoming ? sessionToken : undefined);
+      return next;
+    },
+    []
+  );
 
   const addToast = useCallback((message: string, type: 'success' | 'error' | 'info' | 'warning' = 'info') => {
     const cleanMsg = String(message || '').trim();
@@ -631,26 +996,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // Fetch Current User Specific Data (Fast, atomic, resilient)
+  // Fetch Current User Specific Data (Fast, atomic, split-brain resilient)
   const fetchUserData = useCallback(async (userId: string) => {
     if (!userId) return;
+    const unionMode = !cloudConfiguredRef.current;
     try {
       const res = await apiFetch(`/api/user/${userId}/full-data`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        if (data.user && (typeof window === 'undefined' || localStorage.getItem(LOGGED_OUT_KEY) !== '1')) {
-          setCurrentUser(data.user);
-          persistUserSession(data.user, data.userSessionToken);
+        const resolvedUser = data.user
+          ? applyUserStateUpdate(data.user, data.userSessionToken)
+          : latestUserStateRef.current;
+        const activeUid = resolvedUser?.id || userId;
+
+        if (Array.isArray(data.orders)) {
+          setUserOrders((prev) =>
+            mergeOrdersList(
+              prev.filter((o) => o.userId === activeUid),
+              data.orders,
+              settledOrdersRef.current,
+              unionMode
+            )
+          );
         }
-        if (data.orders) setUserOrders(data.orders);
         if (Array.isArray(data.sellerOrders)) {
           setSellerOrders(data.sellerOrders);
-        } else if (!data.user?.isVerified) {
+        } else if (!resolvedUser?.isVerified) {
           setSellerOrders([]);
         }
-        if (data.deposits) setUserDeposits(data.deposits);
-        if (data.withdrawals) setUserWithdrawals(data.withdrawals);
-        if (data.transactions) setUserTransactions(data.transactions);
+        if (Array.isArray(data.deposits)) {
+          setUserDeposits((prev) =>
+            mergeDepositsList(
+              prev.filter((d) => d.userId === activeUid),
+              data.deposits,
+              settledDepositsRef.current,
+              unionMode
+            )
+          );
+        }
+        if (Array.isArray(data.withdrawals)) {
+          setUserWithdrawals((prev) =>
+            mergeWithdrawalsList(
+              prev.filter((w) => w.userId === activeUid),
+              data.withdrawals,
+              settledWithdrawalsRef.current,
+              unionMode
+            )
+          );
+        }
+        if (Array.isArray(data.transactions)) {
+          setUserTransactions((prev) =>
+            mergeTransactionsList(
+              prev.filter((t) => t.userId === activeUid),
+              data.transactions,
+              unionMode
+            )
+          );
+        }
         if (data.tasks) setUserTasks(data.tasks);
         if (data.claims) setUserClaims(data.claims);
         if (data.notifications) {
@@ -681,15 +1083,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const userRes = await apiFetch(`/api/user/${userId}`);
       if (userRes.ok) {
         const u = await userRes.json();
-        if (u.user && (typeof window === 'undefined' || localStorage.getItem(LOGGED_OUT_KEY) !== '1')) {
-          setCurrentUser(u.user);
-          persistUserSession(u.user, u.userSessionToken);
+        if (u.user) {
+          applyUserStateUpdate(u.user, u.userSessionToken);
         }
       }
     } catch (e) {
       // Ignored for network resiliency during hot reload
     }
-  }, []);
+  }, [applyUserStateUpdate]);
 
   const getAdminHeaders = useCallback(
     (tokenOverride?: string | null): Record<string, string> => {
@@ -769,83 +1170,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
 
-        const now = Date.now();
-        const useLocalOverride = !cloudConfiguredRef.current;
+        const useUnionMerge = !cloudConfiguredRef.current;
 
-        let reconciledDeposits: DepositRequest[] | null = null;
         if (depRes.ok) {
           const incomingDeps: DepositRequest[] = (await depRes.json()).deposits || [];
-          reconciledDeposits = incomingDeps.map((dep) => {
-            const settled = settledDepositsRef.current.get(dep.id);
-            if (!settled) return dep;
-            if (dep.status !== 'pending' || settled.expiresAt <= now) {
-              settledDepositsRef.current.delete(dep.id);
-              return dep;
-            }
-            return useLocalOverride ? settled.item : dep;
-          });
-          setAllDeposits(reconciledDeposits);
+          setAllDeposits((prev) =>
+            mergeDepositsList(prev, incomingDeps, settledDepositsRef.current, useUnionMerge)
+          );
         }
 
-        let reconciledWithdrawals: WithdrawalRequest[] | null = null;
         if (wthRes.ok) {
           const incomingWths: WithdrawalRequest[] = (await wthRes.json()).withdrawals || [];
-          reconciledWithdrawals = incomingWths.map((wth) => {
-            const settled = settledWithdrawalsRef.current.get(wth.id);
-            if (!settled) return wth;
-            if (wth.status !== 'pending' || settled.expiresAt <= now) {
-              settledWithdrawalsRef.current.delete(wth.id);
-              return wth;
-            }
-            return useLocalOverride ? settled.item : wth;
-          });
-          setAllWithdrawals(reconciledWithdrawals);
+          setAllWithdrawals((prev) =>
+            mergeWithdrawalsList(prev, incomingWths, settledWithdrawalsRef.current, useUnionMerge)
+          );
         }
 
-        let reconciledOrders: Order[] | null = null;
         if (ordersRes.ok) {
           const incomingOrders: Order[] = (await ordersRes.json()).orders || [];
-          reconciledOrders = incomingOrders.map((ord) => {
-            const settled = settledOrdersRef.current.get(ord.id);
-            if (!settled) return ord;
-            if (ord.status !== 'processing' || settled.expiresAt <= now) {
-              settledOrdersRef.current.delete(ord.id);
-              return ord;
-            }
-            return useLocalOverride ? settled.item : ord;
-          });
-          setAllOrders(reconciledOrders);
+          setAllOrders((prev) =>
+            mergeOrdersList(prev, incomingOrders, settledOrdersRef.current, useUnionMerge)
+          );
+        }
+
+        if (usersRes.ok) {
+          const incomingUsers: User[] = (await usersRes.json()).users || [];
+          setAllUsers((prev) => mergeUsersList(prev, incomingUsers, useUnionMerge));
         }
 
         if (statsRes.ok) {
           const baseStats: AdminStats = (await statsRes.json()).stats;
-          if (reconciledDeposits) {
-            const pendingDeps = reconciledDeposits.filter((d) => d.status === 'pending');
-            baseStats.pendingDepositsCount = pendingDeps.length;
-            baseStats.pendingDepositsAmount = Number(
-              pendingDeps.reduce((sum, d) => sum + Number(d.amount || 0), 0).toFixed(2)
-            );
-          }
-          if (reconciledWithdrawals) {
-            const pendingWths = reconciledWithdrawals.filter((w) => w.status === 'pending');
-            baseStats.pendingWithdrawalsCount = pendingWths.length;
-            baseStats.pendingWithdrawalsAmount = Number(
-              pendingWths.reduce((sum, w) => sum + Number(w.amount || 0), 0).toFixed(2)
-            );
-          }
-          if (reconciledOrders) {
-            const adminOrders = reconciledOrders.filter((o) => !o.sellerId);
-            const pendingOrds = adminOrders.filter((o) => o.status === 'processing');
-            baseStats.totalOrdersCount = adminOrders.length;
-            baseStats.pendingOrdersCount = pendingOrds.length;
-            baseStats.pendingOrdersAmount = Number(
-              pendingOrds.reduce((sum, o) => sum + Number(o.paidAmount ?? o.productPrice ?? 0), 0).toFixed(2)
-            );
-          }
           setAdminStats(baseStats);
           setRealtimeConnected(true);
         }
-        if (usersRes.ok) setAllUsers((await usersRes.json()).users);
         if (logsRes.ok) setAuditLogs((await logsRes.json()).logs);
         if (notifRes.ok) {
           const notifJson = await notifRes.json();
@@ -875,6 +1232,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await fetchAdminData(adminToken);
     }
   }, [fetchPublicData, fetchProducts, fetchProductComments, fetchPublicFeed, fetchDemoUsers, fetchVerifiedAgents, fetchUserData, currentUser?.id, isAdmin, adminToken, fetchAdminData]);
+
+  // Keep adminStats counters deterministically aligned with merged admin lists
+  useEffect(() => {
+    if (!isAdmin) return;
+    setAdminStats((prev) => {
+      if (
+        !prev &&
+        allUsers.length === 0 &&
+        allDeposits.length === 0 &&
+        allWithdrawals.length === 0 &&
+        allOrders.length === 0
+      ) {
+        return prev;
+      }
+      const pendingDeps = allDeposits.filter((d) => d.status === 'pending');
+      const approvedDeps = allDeposits.filter((d) => d.status === 'approved');
+      const pendingWths = allWithdrawals.filter((w) => w.status === 'pending');
+      const adminOrders = allOrders.filter((o) => !o.sellerId);
+      const pendingOrds = adminOrders.filter((o) => o.status === 'processing');
+
+      const next: AdminStats = {
+        totalUsers: allUsers.length,
+        activeUsers: allUsers.filter((u) => u.status === 'active').length,
+        bannedUsers: allUsers.filter((u) => u.status === 'banned').length,
+        totalVolume: Number(
+          approvedDeps.reduce((sum, d) => sum + Number(d.amount || 0), 0).toFixed(2)
+        ),
+        pendingDepositsCount: pendingDeps.length,
+        pendingDepositsAmount: Number(
+          pendingDeps.reduce((sum, d) => sum + Number(d.amount || 0), 0).toFixed(2)
+        ),
+        pendingWithdrawalsCount: pendingWths.length,
+        pendingWithdrawalsAmount: Number(
+          pendingWths.reduce((sum, w) => sum + Number(w.amount || 0), 0).toFixed(2)
+        ),
+        totalOrdersCount: adminOrders.length,
+        pendingOrdersCount: pendingOrds.length,
+        pendingOrdersAmount: Number(
+          pendingOrds.reduce((sum, o) => sum + Number(o.paidAmount ?? o.productPrice ?? 0), 0).toFixed(2)
+        ),
+        totalProductsCount: prev?.totalProductsCount ?? products.length
+      };
+
+      if (
+        prev &&
+        prev.totalUsers === next.totalUsers &&
+        prev.activeUsers === next.activeUsers &&
+        prev.bannedUsers === next.bannedUsers &&
+        prev.totalVolume === next.totalVolume &&
+        prev.pendingDepositsCount === next.pendingDepositsCount &&
+        prev.pendingDepositsAmount === next.pendingDepositsAmount &&
+        prev.pendingWithdrawalsCount === next.pendingWithdrawalsCount &&
+        prev.pendingWithdrawalsAmount === next.pendingWithdrawalsAmount &&
+        prev.totalOrdersCount === next.totalOrdersCount &&
+        prev.pendingOrdersCount === next.pendingOrdersCount &&
+        prev.pendingOrdersAmount === next.pendingOrdersAmount &&
+        prev.totalProductsCount === next.totalProductsCount
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, [isAdmin, allUsers, allDeposits, allWithdrawals, allOrders, products.length]);
 
   // Initial Load: check demo user & validate admin token
   useEffect(() => {
@@ -924,21 +1344,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (!isLoggedOut && savedUserId && savedUserId.trim()) {
             const targetId = savedUserId.trim();
             if (snapshot && snapshot.id === targetId) {
-              setCurrentUser((prev) => prev || snapshot);
+              applyUserStateUpdate(snapshot);
             }
             const res = await apiFetch(`/api/user/${encodeURIComponent(targetId)}`);
             if (res.ok) {
               const data = await parseJsonSafe(res);
               if (data.user) {
-                setCurrentUser(data.user);
-                persistUserSession(data.user, data.userSessionToken);
-                await fetchUserData(data.user.id);
+                const effectiveUser = applyUserStateUpdate(data.user, data.userSessionToken) || data.user;
+                await fetchUserData(effectiveUser.id);
 
                 const savedAdmin = loadPersistedAdminSession();
                 if (
-                  data.user?.isVerified &&
+                  effectiveUser?.isVerified &&
                   savedAdmin &&
-                  savedAdmin.userId === data.user.id &&
+                  savedAdmin.userId === effectiveUser.id &&
                   savedAdmin.token
                 ) {
                   setAdminToken(savedAdmin.token);
@@ -947,10 +1366,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     setActiveMobileTab('profile');
                     setIsProfileAdminOpen(true);
                   }
-                  await fetchAdminData(savedAdmin.token, data.user.id);
+                  await fetchAdminData(savedAdmin.token, effectiveUser.id);
                 } else if (isAdminPath) {
                   setActiveMobileTab('profile');
-                  if (data.user?.isVerified) {
+                  if (effectiveUser?.isVerified) {
                     setIsProfileAdminOpen(true);
                   } else {
                     addToast('Admin Panel is restricted to verified accounts only!', 'warning');
@@ -959,7 +1378,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
             } else if (snapshot) {
               // Preserve lifetime session offline or across cold serverless restarts; never auto-logout
-              setCurrentUser((prev) => prev || snapshot);
+              applyUserStateUpdate(snapshot);
             }
           }
         } catch (e) {
@@ -1092,7 +1511,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       switch (eventName) {
         case 'user_status_changed': {
           if (activeUser && activeUser.id === payload.userId) {
-            setCurrentUser(prev => prev ? { ...prev, status: payload.status, banReason: payload.banReason } : null);
+            const base = latestUserStateRef.current || activeUser;
+            applyUserStateUpdate({
+              ...base,
+              status: payload.status,
+              banReason: payload.banReason,
+              stateSeq: Math.max(getUserStateSeq(base) + 1, 1),
+              stateAt: Date.now()
+            });
             if (payload.status === 'banned') {
               notify(`Alert: Your account has been banned: ${payload.banReason || 'Rule violation'}`, 'error');
             } else if (payload.status === 'suspended') {
@@ -1114,10 +1540,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'user_verified_changed': {
           if (activeUser && activeUser.id === payload.userId) {
-            setCurrentUser(prev => {
-              if (payload.user) return { ...prev, ...payload.user };
-              return prev ? { ...prev, isVerified: payload.isVerified } : null;
-            });
+            const base = latestUserStateRef.current || activeUser;
+            const nextUser = payload.user
+              ? { ...base, ...payload.user }
+              : {
+                  ...base,
+                  isVerified: payload.isVerified,
+                  stateSeq: Math.max(getUserStateSeq(base) + 1, 1),
+                  stateAt: Date.now()
+                };
+            applyUserStateUpdate(nextUser);
             fetchUserDataRef.current(activeUser.id);
             if (payload.isVerified) {
               notify('Congratulations! Your profile is now verified with a Verification Badge.', 'success');
@@ -1143,8 +1575,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'user_id_updated': {
           if (activeUser && activeUser.id === payload.oldUserId && payload.user) {
-            setCurrentUser(payload.user);
-            persistUserSession(payload.user.id);
+            applyUserStateUpdate(payload.user, undefined, { force: true });
           }
           fetchVerifiedAgentsRef.current();
           fetchDemoUsersRef.current();
@@ -1156,16 +1587,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'volume_vbadge_unlocked': {
           if (activeUser && activeUser.id === payload.userId) {
-            setCurrentUser(prev =>
-              prev
-                ? {
-                    ...prev,
-                    hasVolumeVBadge: true,
-                    totalTransactionVolume: payload.totalTransactionVolume,
-                    volumeBadgeUnlockedAt: payload.volumeBadgeUnlockedAt
-                  }
-                : null
-            );
+            const base = latestUserStateRef.current || activeUser;
+            applyUserStateUpdate({
+              ...base,
+              hasVolumeVBadge: true,
+              totalTransactionVolume: payload.totalTransactionVolume,
+              volumeBadgeUnlockedAt: payload.volumeBadgeUnlockedAt,
+              stateSeq: Math.max(getUserStateSeq(base) + 1, 1),
+              stateAt: Date.now()
+            });
             notify(
               'Congratulations! You completed $200+ in deposits and unlocked the Colorful V-Badge beside your name.',
               'success'
@@ -1180,7 +1610,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'user_updated': {
           if (activeUser && activeUser.id === payload.id) {
-            setCurrentUser(payload);
+            applyUserStateUpdate(payload);
             fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin && payload?.id) {
@@ -1193,10 +1623,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         case 'deposit_submitted': {
           const deposit: DepositRequest | undefined = payload?.deposit || payload;
           if (deposit?.id && activeAdmin) {
-            setAllDeposits(prev => {
-              if (prev.some(d => d.id === deposit.id)) return prev;
-              return [deposit, ...prev];
-            });
+            setAllDeposits(prev => mergeDepositsList(prev, [deposit], settledDepositsRef.current, true));
             setAdminStats(prev =>
               prev
                 ? {
@@ -1217,6 +1644,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             fetchAdminDataRef.current();
           }
           if (activeUser && deposit?.userId === activeUser.id) {
+            setUserDeposits(prev => mergeDepositsList(prev, [deposit], settledDepositsRef.current, true));
             fetchUserDataRef.current(activeUser.id);
           }
           fetchPublicFeedRef.current();
@@ -1231,13 +1659,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             } else {
               notify(`Deposit Rejected: ${deposit.notes || 'Verification failed'}`, 'error');
             }
-            if (user) setCurrentUser(user);
+            setUserDeposits(prev => mergeDepositsList(prev, [deposit], settledDepositsRef.current, true));
+            if (user) applyUserStateUpdate(user);
             fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin && deposit?.id) {
-            setAllDeposits(prev => prev.map(d => (d.id === deposit.id ? deposit : d)));
+            setAllDeposits(prev => mergeDepositsList(prev, [deposit], settledDepositsRef.current, true));
             if (user?.id) {
-              setAllUsers(prev => prev.map(u => (u.id === user.id ? user : u)));
+              setAllUsers(prev => mergeUsersList(prev, [user], true));
             }
             fetchAdminDataRef.current();
           }
@@ -1248,16 +1677,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const withdrawal: WithdrawalRequest | undefined = payload?.withdrawal || payload;
           const user: User | undefined = payload?.user;
           if (activeUser && withdrawal && activeUser.id === withdrawal.userId) {
-            if (user) setCurrentUser(user);
+            setUserWithdrawals(prev => mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true));
+            if (user) applyUserStateUpdate(user);
             fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin && withdrawal?.id) {
-            setAllWithdrawals(prev => {
-              if (prev.some(w => w.id === withdrawal.id)) return prev;
-              return [withdrawal, ...prev];
-            });
+            setAllWithdrawals(prev => mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true));
             if (user?.id) {
-              setAllUsers(prev => prev.map(u => (u.id === user.id ? user : u)));
+              setAllUsers(prev => mergeUsersList(prev, [user], true));
             }
             setAdminStats(prev =>
               prev
@@ -1296,13 +1723,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             } else {
               notify(`Withdrawal Rejected: ${withdrawal.notes}. Funds refunded to balance.`, 'warning');
             }
-            if (user) setCurrentUser(user);
+            setUserWithdrawals(prev => mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true));
+            if (user) applyUserStateUpdate(user);
             fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin && withdrawal?.id) {
-            setAllWithdrawals(prev => prev.map(w => (w.id === withdrawal.id ? withdrawal : w)));
+            setAllWithdrawals(prev => mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true));
             if (user?.id) {
-              setAllUsers(prev => prev.map(u => (u.id === user.id ? user : u)));
+              setAllUsers(prev => mergeUsersList(prev, [user], true));
             }
             fetchAdminDataRef.current();
           }
@@ -1553,7 +1981,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 );
               }
               if (updatedBuyer?.id === activeUser.id) {
-                setCurrentUser(updatedBuyer);
+                applyUserStateUpdate(updatedBuyer);
               }
             }
             fetchUserDataRef.current(activeUser.id);
@@ -1566,7 +1994,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (activeUser && order) {
             if (activeUser.id === order.sellerId) {
               setSellerOrders(prev => prev.map(o => (o.id === order.id ? order : o)));
-              if (seller) setCurrentUser(seller);
+              if (seller) applyUserStateUpdate(seller);
               fetchUserDataRef.current(activeUser.id);
             }
             if (activeUser.id === (buyerId || order.userId)) {
@@ -1581,7 +2009,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   'warning'
                 );
               }
-              if (buyer) setCurrentUser(buyer);
+              if (buyer) applyUserStateUpdate(buyer);
               fetchUserDataRef.current(activeUser.id);
             }
           }
@@ -1937,35 +2365,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => unsubscribe();
   }, []);
 
-  // Firestore real-time user deposit & withdrawal sync for verified Firebase users
+  // Firestore real-time user deposit, withdrawal & wallet sync for verified Firebase users
   useEffect(() => {
     if (!firebaseUser?.uid || !firebaseUser.emailVerified) return;
     const unsubscribe = subscribeFirestoreUserActivity(firebaseUser, currentUser?.id || '', {
       onDeposits: (fsDeps) => {
         if (!fsDeps.length) return;
-        setUserDeposits((prev) => {
-          const map = new Map(prev.map((d) => [d.id, d]));
-          for (const fd of fsDeps) {
-            const existing = map.get(fd.id);
-            map.set(fd.id, existing ? { ...existing, ...fd } : fd);
-          }
-          return Array.from(map.values()).sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
-        });
+        setUserDeposits((prev) =>
+          mergeDepositsList(prev, fsDeps, settledDepositsRef.current, true)
+        );
       },
       onWithdrawals: (fsWths) => {
         if (!fsWths.length) return;
-        setUserWithdrawals((prev) => {
-          const map = new Map(prev.map((w) => [w.id, w]));
-          for (const fw of fsWths) {
-            const existing = map.get(fw.id);
-            map.set(fw.id, existing ? { ...existing, ...fw } : fw);
-          }
-          return Array.from(map.values()).sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
-        });
+        setUserWithdrawals((prev) =>
+          mergeWithdrawalsList(prev, fsWths, settledWithdrawalsRef.current, true)
+        );
+      },
+      onWallet: (wallet: FirestoreUserWallet) => {
+        const prev = latestUserStateRef.current;
+        if (!prev) return;
+        if (wallet.cegUserId && prev.id && wallet.cegUserId !== prev.id) return;
+        const prevSeq = getUserStateSeq(prev) || 1;
+        const walletSeq = Number.isFinite(Number(wallet.stateSeq)) ? Math.floor(Number(wallet.stateSeq)) : 0;
+        if (walletSeq < prevSeq) return;
+
+        const nextBalance = Math.max(0, Number(Number(wallet.balance || 0).toFixed(2)));
+        const nextDeposited = Math.max(0, Number(Number(wallet.totalDeposited || 0).toFixed(2)));
+        const nextWithdrawn = Math.max(0, Number(Number(wallet.totalWithdrawn || 0).toFixed(2)));
+        const nextEarned = Math.max(0, Number(Number(wallet.totalEarned || 0).toFixed(2)));
+
+        const changed =
+          Number(prev.balance || 0) !== nextBalance ||
+          Number(prev.totalDeposited || 0) !== nextDeposited ||
+          Number(prev.totalWithdrawn || 0) !== nextWithdrawn ||
+          Number(prev.totalEarned || 0) !== nextEarned ||
+          walletSeq > prevSeq;
+        if (!changed) return;
+
+        const nextUser: User = {
+          ...prev,
+          balance: nextBalance,
+          totalDeposited: nextDeposited,
+          totalWithdrawn: nextWithdrawn,
+          totalEarned: nextEarned,
+          stateSeq: Math.max(prevSeq, walletSeq),
+          stateAt: Date.now()
+        };
+        latestUserStateRef.current = nextUser;
+        setCurrentUser(nextUser);
+        persistUserSession(nextUser, walletSeq > prevSeq ? wallet.walletToken || undefined : undefined);
       }
     });
     return () => unsubscribe();
@@ -1984,21 +2432,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsubscribe = subscribeFirestoreAdminQueue(firebaseUser, {
       onDeposits: (fsDeps) => {
         if (!fsDeps.length) return;
-        const now = Date.now();
         setAllDeposits((prev) => {
-          const map = new Map(prev.map((d) => [d.id, d]));
-          for (const fd of fsDeps) {
-            const settled = settledDepositsRef.current.get(fd.id);
-            if (settled && settled.expiresAt > now && fd.status === 'pending') {
-              map.set(fd.id, settled.item);
-            } else {
-              const existing = map.get(fd.id);
-              map.set(fd.id, existing ? { ...existing, ...fd } : fd);
-            }
-          }
-          const next = Array.from(map.values()).sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
+          const next = mergeDepositsList(prev, fsDeps, settledDepositsRef.current, true);
           const pendingDeps = next.filter((d) => d.status === 'pending');
           setAdminStats((stats) =>
             stats
@@ -2007,6 +2442,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   pendingDepositsCount: pendingDeps.length,
                   pendingDepositsAmount: Number(
                     pendingDeps.reduce((sum, d) => sum + Number(d.amount || 0), 0).toFixed(2)
+                  ),
+                  totalVolume: Number(
+                    next
+                      .filter((d) => d.status === 'approved')
+                      .reduce((sum, d) => sum + Number(d.amount || 0), 0)
+                      .toFixed(2)
                   )
                 }
               : stats
@@ -2016,21 +2457,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
       onWithdrawals: (fsWths) => {
         if (!fsWths.length) return;
-        const now = Date.now();
         setAllWithdrawals((prev) => {
-          const map = new Map(prev.map((w) => [w.id, w]));
-          for (const fw of fsWths) {
-            const settled = settledWithdrawalsRef.current.get(fw.id);
-            if (settled && settled.expiresAt > now && fw.status === 'pending') {
-              map.set(fw.id, settled.item);
-            } else {
-              const existing = map.get(fw.id);
-              map.set(fw.id, existing ? { ...existing, ...fw } : fw);
-            }
-          }
-          const next = Array.from(map.values()).sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
+          const next = mergeWithdrawalsList(prev, fsWths, settledWithdrawalsRef.current, true);
           const pendingWths = next.filter((w) => w.status === 'pending');
           setAdminStats((stats) =>
             stats
@@ -2045,6 +2473,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
           return next;
         });
+      },
+      onWallets: (fsWallets) => {
+        if (!fsWallets.length) return;
+        const walletByCeg = new Map(
+          fsWallets.filter((w) => w.cegUserId).map((w) => [w.cegUserId, w])
+        );
+        setAllUsers((prev) =>
+          prev.map((u) => {
+            const w = walletByCeg.get(u.id);
+            if (!w) return u;
+            const prevSeq = getUserStateSeq(u) || 1;
+            const wSeq = Number.isFinite(Number(w.stateSeq)) ? Math.floor(Number(w.stateSeq)) : 0;
+            if (wSeq < prevSeq) return u;
+            return {
+              ...u,
+              balance: Math.max(0, Number(Number(w.balance || 0).toFixed(2))),
+              totalDeposited: Math.max(0, Number(Number(w.totalDeposited || 0).toFixed(2))),
+              totalWithdrawn: Math.max(0, Number(Number(w.totalWithdrawn || 0).toFixed(2))),
+              totalEarned: Math.max(0, Number(Number(w.totalEarned || 0).toFixed(2))),
+              stateSeq: Math.max(prevSeq, wSeq),
+              stateAt: Date.now()
+            };
+          })
+        );
       }
     });
     return () => unsubscribe();
@@ -2064,8 +2516,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(errMsg, 'error');
         return { success: false, error: errMsg };
       }
-      setCurrentUser(data.user);
-      persistUserSession(data.user, data.userSessionToken);
+      applyUserStateUpdate(data.user, data.userSessionToken, { force: true });
       await fetchUserData(data.user.id).catch(() => {});
       addToast(`Welcome back, ${data.user.name}!`, 'success');
       return { success: true };
@@ -2184,7 +2635,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return { success: false, error: data?.error || 'Could not link referral code.' };
         }
         if (data.user) {
-          setCurrentUser(data.user);
+          applyUserStateUpdate(data.user, data.userSessionToken);
         }
         clearPendingReferral();
         await fetchUserData(currentUser.id);
@@ -2199,7 +2650,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: err?.message || 'Unable to connect right now. Please try again.' };
       }
     },
-    [currentUser, fetchUserData, addToast]
+    [currentUser, fetchUserData, addToast, applyUserStateUpdate]
   );
 
   const loadMoreReferrals = useCallback(async (): Promise<boolean> => {
@@ -2257,8 +2708,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: errMsg };
       }
       clearPendingReferral();
-      setCurrentUser(data.user);
-      persistUserSession(data.user, data.userSessionToken);
+      applyUserStateUpdate(data.user, data.userSessionToken, { force: true });
       await Promise.all([
         fetchUserData(data.user.id).catch(() => {}),
         fetchDemoUsers().catch(() => {})
@@ -2346,8 +2796,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: errMsg };
       }
       clearPendingReferral();
-      setCurrentUser(result.user);
-      persistUserSession(result.user, result.userSessionToken);
+      applyUserStateUpdate(result.user, result.userSessionToken, { force: true });
       await Promise.all([
         fetchUserData(result.user.id).catch(() => {}),
         fetchDemoUsers().catch(() => {})
@@ -2362,6 +2811,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logoutUser = () => {
+    latestUserStateRef.current = null;
     persistUserSession(null);
     persistAdminSession(null);
     setCurrentUser(null);
@@ -2471,8 +2921,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (res.ok) {
         const data = await parseJsonSafe(res);
         if (data.user) {
-          setCurrentUser(data.user);
-          persistUserSession(data.user, data.userSessionToken);
+          setUserOrders([]);
+          setUserDeposits([]);
+          setUserWithdrawals([]);
+          setUserTransactions([]);
+          applyUserStateUpdate(data.user, data.userSessionToken, { force: true });
           await fetchUserData(data.user.id);
           addToast(`Switched active user to: ${data.user.name} (${data.user.id})`, 'info');
         }
@@ -2514,7 +2967,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(data.error || 'Order failed', 'error');
         return { success: false, error: data.error };
       }
+      if (data?.user) {
+        applyUserStateUpdate(data.user, data.userSessionToken);
+        void syncUserWalletToFirestore(data.user, firebaseUser?.uid, data.userSessionToken);
+      }
       if (data?.order) {
+        setUserOrders((prev) => mergeOrdersList(prev, [data.order], settledOrdersRef.current, true));
+        if (isAdmin && !data.order.sellerId) {
+          setAllOrders((prev) => mergeOrdersList(prev, [data.order], settledOrdersRef.current, true));
+        }
         void syncOrderToFirestore(data.order, firebaseUser?.uid);
       }
       await Promise.all([
@@ -2706,7 +3167,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: errMsg };
       }
       if (data.seller) {
-        setCurrentUser(data.seller);
+        applyUserStateUpdate(data.seller, data.userSessionToken);
       }
       await Promise.all([fetchSellerOrders(), fetchUserData(currentUser.id), fetchProducts()]);
       const paidVal = Number(data.order?.paidAmount ?? data.order?.productPrice ?? 0).toFixed(2);
@@ -2749,7 +3210,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(data.error || 'Deposit submission failed', 'error');
         return { success: false, error: data.error };
       }
+      if (data?.user) {
+        applyUserStateUpdate(data.user, data.userSessionToken);
+      }
       if (data?.deposit) {
+        setUserDeposits((prev) =>
+          mergeDepositsList(prev, [data.deposit], settledDepositsRef.current, true)
+        );
+        if (isAdmin) {
+          setAllDeposits((prev) =>
+            mergeDepositsList(prev, [data.deposit], settledDepositsRef.current, true)
+          );
+        }
         void syncDepositToFirestore(data.deposit, firebaseUser?.uid);
       }
       await Promise.all([
@@ -2787,7 +3259,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(data.error || 'Withdrawal failed', 'error');
         return { success: false, error: data.error };
       }
+      if (data?.user) {
+        applyUserStateUpdate(data.user, data.userSessionToken);
+        void syncUserWalletToFirestore(data.user, firebaseUser?.uid, data.userSessionToken);
+      }
       if (data?.withdrawal) {
+        setUserWithdrawals((prev) =>
+          mergeWithdrawalsList(prev, [data.withdrawal], settledWithdrawalsRef.current, true)
+        );
+        if (isAdmin) {
+          setAllWithdrawals((prev) =>
+            mergeWithdrawalsList(prev, [data.withdrawal], settledWithdrawalsRef.current, true)
+          );
+        }
         void syncWithdrawalToFirestore(data.withdrawal, firebaseUser?.uid);
       }
       await Promise.all([
@@ -2823,6 +3307,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(data.error || 'Product daily claim failed', 'error');
         return { success: false, error: data.error };
       }
+      if (data?.user) {
+        applyUserStateUpdate(data.user, data.userSessionToken);
+      }
       await fetchUserData(currentUser.id);
       await fetchDemoUsers();
       addToast(
@@ -2852,6 +3339,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(data.error || 'Claim failed', 'error');
         return { success: false, error: data.error };
       }
+      if (data?.user) {
+        applyUserStateUpdate(data.user, data.userSessionToken);
+      }
       await fetchUserData(currentUser.id);
       await fetchDemoUsers();
       addToast(`🎉 Claimed +$${data.reward} USDT!`, 'success');
@@ -2879,8 +3369,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (res.ok) {
         const json = await res.json();
-        setCurrentUser(json.user);
-        if (json.user) persistUserSession(json.user);
+        if (json.user) applyUserStateUpdate(json.user, json.userSessionToken);
         addToast('Profile updated successfully!', 'success');
         return true;
       } else {
@@ -2908,7 +3397,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (res.ok) {
         const json = await res.json();
-        setCurrentUser(json.user);
+        if (json.user) applyUserStateUpdate(json.user, json.userSessionToken);
         addToast('Push notification settings saved!', 'success');
         return true;
       } else {
@@ -3089,8 +3578,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           currentUser && currentUser.id === json.oldUserId ? updatedUser.id : currentUser?.id;
         const nextToken = typeof json.adminToken === 'string' && json.adminToken ? json.adminToken : adminToken;
         if (currentUser && currentUser.id === json.oldUserId) {
-          setCurrentUser(updatedUser);
-          persistUserSession(updatedUser);
+          applyUserStateUpdate(updatedUser, json.userSessionToken, { force: true });
           if (nextToken) {
             setAdminToken(nextToken);
             persistAdminSession({
@@ -3137,16 +3625,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const applySettledDepositState = useCallback(
-    (deposit: DepositRequest, user?: User) => {
+    (deposit: DepositRequest, user?: User, targetToken?: string) => {
       settledDepositsRef.current.set(deposit.id, {
         item: deposit,
         expiresAt: Date.now() + 5 * 60 * 1000
       });
       setAllDeposits((prev) => {
-        const exists = prev.some((d) => d.id === deposit.id);
-        const next = exists
-          ? prev.map((d) => (d.id === deposit.id ? deposit : d))
-          : [deposit, ...prev];
+        const next = mergeDepositsList(prev, [deposit], settledDepositsRef.current, true);
         const pendingDeps = next.filter((d) => d.status === 'pending');
         setAdminStats((stats) =>
           stats
@@ -3155,6 +3640,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 pendingDepositsCount: pendingDeps.length,
                 pendingDepositsAmount: Number(
                   pendingDeps.reduce((sum, d) => sum + Number(d.amount || 0), 0).toFixed(2)
+                ),
+                totalVolume: Number(
+                  next
+                    .filter((d) => d.status === 'approved')
+                    .reduce((sum, d) => sum + Number(d.amount || 0), 0)
+                    .toFixed(2)
                 )
               }
             : stats
@@ -3162,24 +3653,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return next;
       });
       if (user?.id) {
-        setAllUsers((prev) => prev.map((u) => (u.id === user.id ? user : u)));
-        setCurrentUser((prev) => (prev?.id === user.id ? user : prev));
+        setAllUsers((prev) => mergeUsersList(prev, [user], true));
+        if (latestUserStateRef.current?.id === user.id) {
+          applyUserStateUpdate(user, targetToken);
+        }
       }
     },
-    []
+    [applyUserStateUpdate]
   );
 
   const applySettledWithdrawalState = useCallback(
-    (withdrawal: WithdrawalRequest, user?: User) => {
+    (withdrawal: WithdrawalRequest, user?: User, targetToken?: string) => {
       settledWithdrawalsRef.current.set(withdrawal.id, {
         item: withdrawal,
         expiresAt: Date.now() + 5 * 60 * 1000
       });
       setAllWithdrawals((prev) => {
-        const exists = prev.some((w) => w.id === withdrawal.id);
-        const next = exists
-          ? prev.map((w) => (w.id === withdrawal.id ? withdrawal : w))
-          : [withdrawal, ...prev];
+        const next = mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true);
         const pendingWths = next.filter((w) => w.status === 'pending');
         setAdminStats((stats) =>
           stats
@@ -3195,11 +3685,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return next;
       });
       if (user?.id) {
-        setAllUsers((prev) => prev.map((u) => (u.id === user.id ? user : u)));
-        setCurrentUser((prev) => (prev?.id === user.id ? user : prev));
+        setAllUsers((prev) => mergeUsersList(prev, [user], true));
+        if (latestUserStateRef.current?.id === user.id) {
+          applyUserStateUpdate(user, targetToken);
+        }
       }
     },
-    []
+    [applyUserStateUpdate]
   );
 
   const approveDeposit = async (id: string, notes?: string): Promise<boolean> => {
@@ -3207,15 +3699,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (inFlightAdminOpsRef.current.has(opKey)) return false;
     inFlightAdminOpsRef.current.add(opKey);
     try {
+      const snapshot = allDeposits.find((d) => d.id === id);
+      const userSnapshot = snapshot ? allUsers.find((u) => u.id === snapshot.userId) : undefined;
       const res = await apiFetch(`/api/admin/deposits/${encodeURIComponent(id)}/approve`, {
         method: 'POST',
         headers: getAdminHeaders(),
-        body: JSON.stringify({ notes })
+        body: JSON.stringify({ notes, snapshot, userSnapshot })
       });
       const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok && data?.deposit) {
-        applySettledDepositState(data.deposit, data.user);
-        void syncDepositToFirestore(data.deposit);
+        applySettledDepositState(data.deposit, data.user, data.targetUserSessionToken);
+        void syncDepositToFirestore(data.deposit, snapshot?.firebaseUid);
+        if (data?.user) {
+          void syncUserWalletToFirestore(data.user, snapshot?.firebaseUid, data.targetUserSessionToken);
+        }
         addToast(`Deposit #${id} approved! Balance credited.`, 'success');
         await Promise.all([fetchAdminData(), fetchPublicFeed()]);
         return true;
@@ -3226,20 +3723,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         Boolean(data?.alreadyProcessed) ||
         /already\s+(approved|rejected)/i.test(errMsg);
       if (isAlreadySettled) {
-        const existing = allDeposits.find((d) => d.id === id);
         const fallbackStatus: 'approved' | 'rejected' =
           data?.currentStatus === 'rejected' || /rejected/i.test(errMsg) ? 'rejected' : 'approved';
         const settledDeposit: DepositRequest | undefined =
           data?.deposit ||
-          (existing
+          (snapshot
             ? {
-                ...existing,
+                ...snapshot,
                 status: fallbackStatus,
-                processedAt: existing.processedAt || new Date().toISOString()
+                processedAt: snapshot.processedAt || new Date().toISOString()
               }
             : undefined);
         if (settledDeposit) {
-          applySettledDepositState(settledDeposit, data?.user);
+          applySettledDepositState(settledDeposit, data?.user, data?.targetUserSessionToken);
+          void syncDepositToFirestore(settledDeposit, snapshot?.firebaseUid);
+        }
+        if (data?.user) {
+          void syncUserWalletToFirestore(data.user, snapshot?.firebaseUid, data?.targetUserSessionToken);
         }
         addToast(`Deposit #${id} is already ${fallbackStatus} — synced.`, 'info');
         await Promise.all([fetchAdminData(), fetchPublicFeed()]);
@@ -3260,15 +3760,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (inFlightAdminOpsRef.current.has(opKey)) return false;
     inFlightAdminOpsRef.current.add(opKey);
     try {
+      const snapshot = allDeposits.find((d) => d.id === id);
+      const userSnapshot = snapshot ? allUsers.find((u) => u.id === snapshot.userId) : undefined;
       const res = await apiFetch(`/api/admin/deposits/${encodeURIComponent(id)}/reject`, {
         method: 'POST',
         headers: getAdminHeaders(),
-        body: JSON.stringify({ reason })
+        body: JSON.stringify({ reason, snapshot, userSnapshot })
       });
       const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok && data?.deposit) {
-        applySettledDepositState(data.deposit, data.user);
-        void syncDepositToFirestore(data.deposit);
+        applySettledDepositState(data.deposit, data.user, data.targetUserSessionToken);
+        void syncDepositToFirestore(data.deposit, snapshot?.firebaseUid);
         addToast(`Deposit #${id} rejected.`, 'info');
         await fetchAdminData();
         return true;
@@ -3279,20 +3781,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         Boolean(data?.alreadyProcessed) ||
         /already\s+(approved|rejected)/i.test(errMsg);
       if (isAlreadySettled) {
-        const existing = allDeposits.find((d) => d.id === id);
         const fallbackStatus: 'approved' | 'rejected' =
           data?.currentStatus === 'approved' || /approved/i.test(errMsg) ? 'approved' : 'rejected';
         const settledDeposit: DepositRequest | undefined =
           data?.deposit ||
-          (existing
+          (snapshot
             ? {
-                ...existing,
+                ...snapshot,
                 status: fallbackStatus,
-                processedAt: existing.processedAt || new Date().toISOString()
+                processedAt: snapshot.processedAt || new Date().toISOString()
               }
             : undefined);
         if (settledDeposit) {
-          applySettledDepositState(settledDeposit, data?.user);
+          applySettledDepositState(settledDeposit, data?.user, data?.targetUserSessionToken);
+          void syncDepositToFirestore(settledDeposit, snapshot?.firebaseUid);
         }
         addToast(`Deposit #${id} is already ${fallbackStatus} — synced.`, 'info');
         await fetchAdminData();
@@ -3313,15 +3815,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (inFlightAdminOpsRef.current.has(opKey)) return false;
     inFlightAdminOpsRef.current.add(opKey);
     try {
+      const snapshot = allWithdrawals.find((w) => w.id === id);
+      const userSnapshot = snapshot ? allUsers.find((u) => u.id === snapshot.userId) : undefined;
       const res = await apiFetch(`/api/admin/withdrawals/${encodeURIComponent(id)}/approve`, {
         method: 'POST',
         headers: getAdminHeaders(),
-        body: JSON.stringify({ txHash, notes })
+        body: JSON.stringify({ txHash, notes, snapshot, userSnapshot })
       });
       const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok && data?.withdrawal) {
-        applySettledWithdrawalState(data.withdrawal, data.user);
-        void syncWithdrawalToFirestore(data.withdrawal);
+        applySettledWithdrawalState(data.withdrawal, data.user, data.targetUserSessionToken);
+        void syncWithdrawalToFirestore(data.withdrawal, snapshot?.firebaseUid);
+        if (data?.user) {
+          void syncUserWalletToFirestore(data.user, snapshot?.firebaseUid, data.targetUserSessionToken);
+        }
         addToast(`Withdrawal #${id} approved and settled!`, 'success');
         await Promise.all([fetchAdminData(), fetchPublicFeed()]);
         return true;
@@ -3332,20 +3839,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         Boolean(data?.alreadyProcessed) ||
         /already\s+(approved|rejected)/i.test(errMsg);
       if (isAlreadySettled) {
-        const existing = allWithdrawals.find((w) => w.id === id);
         const fallbackStatus: 'approved' | 'rejected' =
           data?.currentStatus === 'rejected' || /rejected/i.test(errMsg) ? 'rejected' : 'approved';
         const settledWth: WithdrawalRequest | undefined =
           data?.withdrawal ||
-          (existing
+          (snapshot
             ? {
-                ...existing,
+                ...snapshot,
                 status: fallbackStatus,
-                processedAt: existing.processedAt || new Date().toISOString()
+                processedAt: snapshot.processedAt || new Date().toISOString()
               }
             : undefined);
         if (settledWth) {
-          applySettledWithdrawalState(settledWth, data?.user);
+          applySettledWithdrawalState(settledWth, data?.user, data?.targetUserSessionToken);
+          void syncWithdrawalToFirestore(settledWth, snapshot?.firebaseUid);
+        }
+        if (data?.user) {
+          void syncUserWalletToFirestore(data.user, snapshot?.firebaseUid, data?.targetUserSessionToken);
         }
         addToast(`Withdrawal #${id} is already ${fallbackStatus} — synced.`, 'info');
         await Promise.all([fetchAdminData(), fetchPublicFeed()]);
@@ -3366,15 +3876,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (inFlightAdminOpsRef.current.has(opKey)) return false;
     inFlightAdminOpsRef.current.add(opKey);
     try {
+      const snapshot = allWithdrawals.find((w) => w.id === id);
+      const userSnapshot = snapshot ? allUsers.find((u) => u.id === snapshot.userId) : undefined;
       const res = await apiFetch(`/api/admin/withdrawals/${encodeURIComponent(id)}/reject`, {
         method: 'POST',
         headers: getAdminHeaders(),
-        body: JSON.stringify({ reason })
+        body: JSON.stringify({ reason, snapshot, userSnapshot })
       });
       const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok && data?.withdrawal) {
-        applySettledWithdrawalState(data.withdrawal, data.user);
-        void syncWithdrawalToFirestore(data.withdrawal);
+        applySettledWithdrawalState(data.withdrawal, data.user, data.targetUserSessionToken);
+        void syncWithdrawalToFirestore(data.withdrawal, snapshot?.firebaseUid);
+        if (data?.user) {
+          void syncUserWalletToFirestore(data.user, snapshot?.firebaseUid, data.targetUserSessionToken);
+        }
         addToast(`Withdrawal #${id} rejected. Balance refunded to user.`, 'info');
         await fetchAdminData();
         return true;
@@ -3385,20 +3900,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         Boolean(data?.alreadyProcessed) ||
         /already\s+(approved|rejected)/i.test(errMsg);
       if (isAlreadySettled) {
-        const existing = allWithdrawals.find((w) => w.id === id);
         const fallbackStatus: 'approved' | 'rejected' =
           data?.currentStatus === 'approved' || /approved/i.test(errMsg) ? 'approved' : 'rejected';
         const settledWth: WithdrawalRequest | undefined =
           data?.withdrawal ||
-          (existing
+          (snapshot
             ? {
-                ...existing,
+                ...snapshot,
                 status: fallbackStatus,
-                processedAt: existing.processedAt || new Date().toISOString()
+                processedAt: snapshot.processedAt || new Date().toISOString()
               }
             : undefined);
         if (settledWth) {
-          applySettledWithdrawalState(settledWth, data?.user);
+          applySettledWithdrawalState(settledWth, data?.user, data?.targetUserSessionToken);
+          void syncWithdrawalToFirestore(settledWth, snapshot?.firebaseUid);
+        }
+        if (data?.user) {
+          void syncUserWalletToFirestore(data.user, snapshot?.firebaseUid, data?.targetUserSessionToken);
         }
         addToast(`Withdrawal #${id} is already ${fallbackStatus} — synced.`, 'info');
         await fetchAdminData();
@@ -3423,10 +3941,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (inFlightAdminOpsRef.current.has(opKey)) return false;
     inFlightAdminOpsRef.current.add(opKey);
     try {
+      const snapshot = allOrders.find((o) => o.id === orderId);
+      const userSnapshot = snapshot ? allUsers.find((u) => u.id === snapshot.userId) : undefined;
       const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(orderId)}/action`, {
         method: 'POST',
         headers: getAdminHeaders(),
-        body: JSON.stringify({ action, reason })
+        body: JSON.stringify({ action, reason, snapshot, userSnapshot })
       });
       const data = await parseJsonSafe(res).catch(() => ({}));
       if (res.ok) {
@@ -3435,12 +3955,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             item: data.order,
             expiresAt: Date.now() + 5 * 60 * 1000
           });
-          setAllOrders((prev) => prev.map((o) => (o.id === data.order.id ? data.order : o)));
+          setAllOrders((prev) => mergeOrdersList(prev, [data.order], settledOrdersRef.current, true));
           void syncOrderToFirestore(data.order);
         }
         if (data?.buyer?.id) {
-          setAllUsers((prev) => prev.map((u) => (u.id === data.buyer.id ? data.buyer : u)));
-          setCurrentUser((prev) => (prev?.id === data.buyer.id ? data.buyer : prev));
+          setAllUsers((prev) => mergeUsersList(prev, [data.buyer], true));
+          if (latestUserStateRef.current?.id === data.buyer.id) {
+            applyUserStateUpdate(data.buyer, data.targetUserSessionToken);
+          }
+          void syncUserWalletToFirestore(data.buyer, undefined, data.targetUserSessionToken);
         }
         addToast(
           action === 'complete'

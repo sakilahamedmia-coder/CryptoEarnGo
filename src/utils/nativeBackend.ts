@@ -2127,7 +2127,7 @@ class NativeBackendEngine {
         }
         this.save();
         this.emit('order_created', { order, user, product });
-        return json({ success: true, order, updatedBalance: user.balance });
+        return json({ success: true, order, updatedBalance: user.balance, user, userSessionToken: `ceg_usr_local_${user.id}` });
       }
 
       // VERIFIED SELLER MARKETPLACE & ESCROW ORDERS
@@ -2432,7 +2432,9 @@ class NativeBackendEngine {
           reward: dailyReward,
           balance: user.balance,
           nextClaimAt: new Date(Date.now() + ONE_DAY_MS).toISOString(),
-          firstTaskBonus
+          firstTaskBonus,
+          user,
+          userSessionToken: `ceg_usr_local_${user.id}`
         });
       }
 
@@ -2487,7 +2489,7 @@ class NativeBackendEngine {
           `Deposit of $${numAmount} (৳${amountBdt.toLocaleString()} BDT) ${netLabel} submitted by ${user.name} (${user.id})`
         );
         this.emit('deposit_submitted', deposit);
-        return json({ success: true, deposit });
+        return json({ success: true, deposit, user, userSessionToken: `ceg_usr_local_${user.id}` });
       }
 
       const depUserMatch = pathname.match(/^\/api\/deposits\/([^/]+)$/);
@@ -2595,7 +2597,7 @@ class NativeBackendEngine {
           `User ${user.name} (${user.id}) requested ৳${roundedBdt.toFixed(2)} BDT ($${usdtAmount.toFixed(2)} USDT) via ${selectedMethod.name}`
         );
         this.emit('withdrawal_submitted', { withdrawal, user });
-        return json({ success: true, withdrawal });
+        return json({ success: true, withdrawal, user, userSessionToken: `ceg_usr_local_${user.id}` });
       }
 
       const wthUserMatch = pathname.match(/^\/api\/withdrawals\/([^/]+)$/);
@@ -2668,7 +2670,9 @@ class NativeBackendEngine {
           reward,
           balance: user.balance,
           nextClaimAt: new Date(Date.now() + cooldown * 60000).toISOString(),
-          firstTaskBonus
+          firstTaskBonus,
+          user,
+          userSessionToken: `ceg_usr_local_${user.id}`
         });
       }
 

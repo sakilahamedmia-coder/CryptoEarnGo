@@ -25,6 +25,7 @@ import type {
   Order,
   Product,
   SystemSettings,
+  User,
   VideoBanner,
   WithdrawalRequest
 } from '../types';
@@ -221,6 +222,150 @@ export async function syncFirebaseUserToFirestore(
     } catch (error) {
       logFirestoreWarning(error, OperationType.WRITE, privatePath);
     }
+  }
+
+  // Ensure user_wallets/{uid} exists with zeroed counters on initial Google sign-in
+  const walletPath = `user_wallets/${safeUid}`;
+  const walletRef = doc(firestoreDb, 'user_wallets', safeUid);
+  try {
+    const existingWallet = await getDoc(walletRef);
+    if (!existingWallet.exists()) {
+      await setDoc(walletRef, {
+        uid: safeUid,
+        cegUserId: safeCegId,
+        balance: 0,
+        totalDeposited: 0,
+        totalWithdrawn: 0,
+        totalEarned: 0,
+        stateSeq: 1,
+        updatedAt: serverTimestamp()
+      });
+    }
+  } catch (error) {
+    logFirestoreWarning(error, OperationType.WRITE, walletPath);
+  }
+}
+
+export interface FirestoreUserWallet {
+  uid: string;
+  cegUserId: string;
+  balance: number;
+  totalDeposited: number;
+  totalWithdrawn: number;
+  totalEarned: number;
+  stateSeq: number;
+  walletToken?: string;
+  updatedAt: string;
+}
+
+export async function lookupFirebaseUidForCegUser(cegUserId: string): Promise<string | undefined> {
+  const fbUser = canWriteAsAdmin();
+  if (!fbUser) return undefined;
+  const safeCeg = clampId(cegUserId, 32, '');
+  if (!safeCeg) return undefined;
+  try {
+    const q = query(collection(firestoreDb, 'user_profiles'), where('cegUserId', '==', safeCeg), limit(1));
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      return snap.docs[0].id;
+    }
+  } catch (error) {
+    logFirestoreWarning(error, OperationType.LIST, 'user_profiles');
+  }
+  return undefined;
+}
+
+export async function syncUserWalletToFirestore(
+  user: User,
+  targetUid?: string,
+  walletToken?: string
+): Promise<void> {
+  const fbUser = firebaseAuth.currentUser;
+  if (!fbUser?.uid || !fbUser.emailVerified || !user?.id) return;
+
+  const isAdminUser = isFirebaseAdminEmail(fbUser.email);
+  let resolvedUid = clampId(targetUid || (fbUser.uid && !isAdminUser ? fbUser.uid : ''), 128, '');
+  if (!resolvedUid && isAdminUser) {
+    if (fbUser.email && user.email && fbUser.email.toLowerCase() === user.email.toLowerCase()) {
+      resolvedUid = clampId(fbUser.uid, 128, '');
+    } else {
+      resolvedUid = (await lookupFirebaseUidForCegUser(user.id)) || '';
+    }
+  }
+  if (!resolvedUid) return;
+
+  const safeCegId = clampId(user.id, 32, 'CEG-USER');
+  const safeToken = typeof walletToken === 'string' && walletToken.trim() ? walletToken.trim().slice(0, 2048) : undefined;
+  const walletRef = doc(firestoreDb, 'user_wallets', resolvedUid);
+  const walletPath = `user_wallets/${resolvedUid}`;
+
+  const nextBalance = Math.max(0, Number(Number(user.balance || 0).toFixed(2)));
+  const nextDeposited = Math.max(0, Number(Number(user.totalDeposited || 0).toFixed(2)));
+  const nextWithdrawn = Math.max(0, Number(Number(user.totalWithdrawn || 0).toFixed(2)));
+  const nextEarned = Math.max(0, Number(Number(user.totalEarned || 0).toFixed(2)));
+  const nextSeq = Math.max(1, Math.floor(Number(user.stateSeq || 1)));
+
+  try {
+    const existingSnap = await getDoc(walletRef);
+    if (!existingSnap.exists()) {
+      if (isAdminUser) {
+        await setDoc(walletRef, {
+          uid: resolvedUid,
+          cegUserId: safeCegId,
+          balance: nextBalance,
+          totalDeposited: nextDeposited,
+          totalWithdrawn: nextWithdrawn,
+          totalEarned: nextEarned,
+          stateSeq: nextSeq,
+          ...(safeToken ? { walletToken: safeToken } : {}),
+          updatedAt: serverTimestamp()
+        });
+      } else if (resolvedUid === fbUser.uid) {
+        await setDoc(walletRef, {
+          uid: resolvedUid,
+          cegUserId: safeCegId,
+          balance: 0,
+          totalDeposited: 0,
+          totalWithdrawn: 0,
+          totalEarned: 0,
+          stateSeq: 1,
+          updatedAt: serverTimestamp()
+        });
+      }
+      return;
+    }
+
+    const existing = existingSnap.data();
+    const prevSeq = Number(existing?.stateSeq || 0);
+    if (isAdminUser) {
+      if (nextSeq < prevSeq && existing?.balance === nextBalance && existing?.totalDeposited === nextDeposited) {
+        return;
+      }
+      await updateDoc(walletRef, {
+        uid: resolvedUid,
+        cegUserId: safeCegId,
+        balance: nextBalance,
+        totalDeposited: nextDeposited,
+        totalWithdrawn: nextWithdrawn,
+        totalEarned: nextEarned,
+        stateSeq: Math.max(nextSeq, prevSeq + 1),
+        ...(safeToken ? { walletToken: safeToken } : {}),
+        updatedAt: serverTimestamp()
+      });
+    } else if (resolvedUid === fbUser.uid) {
+      // Security rules permit owner updates ONLY when deducting balance (never increasing)
+      const prevBal = Number(existing?.balance || 0);
+      if (nextBalance <= prevBal && nextBalance < prevBal) {
+        await updateDoc(walletRef, {
+          balance: nextBalance,
+          stateSeq: Math.max(nextSeq, prevSeq + 1),
+          ...(safeToken ? { walletToken: safeToken } : {}),
+          updatedAt: serverTimestamp()
+        });
+      }
+    }
+  } catch (error) {
+    logFirestoreWarning(error, OperationType.WRITE, walletPath);
   }
 }
 
@@ -687,6 +832,7 @@ export function subscribeFirestoreAdminQueue(
   handlers: {
     onDeposits?: (deposits: DepositRequest[]) => void;
     onWithdrawals?: (withdrawals: WithdrawalRequest[]) => void;
+    onWallets?: (wallets: FirestoreUserWallet[]) => void;
   }
 ): () => void {
   if (!fbUser?.uid || !fbUser.emailVerified || !isFirebaseAdminEmail(fbUser.email)) {
@@ -707,6 +853,7 @@ export function subscribeFirestoreAdminQueue(
               return {
                 id: data.id || d.id,
                 userId: data.cegUserId || data.uid || '',
+                firebaseUid: data.uid || undefined,
                 userName: data.userName || 'User',
                 userEmail: '',
                 amount: Number(data.amount || 0),
@@ -741,6 +888,7 @@ export function subscribeFirestoreAdminQueue(
               return {
                 id: data.id || d.id,
                 userId: data.cegUserId || data.uid || '',
+                firebaseUid: data.uid || undefined,
                 userName: data.userName || 'User',
                 userEmail: data.userEmail || '',
                 amount: Number(data.amount || 0),
@@ -769,6 +917,33 @@ export function subscribeFirestoreAdminQueue(
     );
   }
 
+  if (handlers.onWallets) {
+    const qWallets = query(collection(firestoreDb, 'user_wallets'), limit(200));
+    unsubscribers.push(
+      onSnapshot(
+        qWallets,
+        (snap) => {
+          const items: FirestoreUserWallet[] = snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              uid: data.uid || d.id,
+              cegUserId: data.cegUserId || '',
+              balance: Number(data.balance || 0),
+              totalDeposited: Number(data.totalDeposited || 0),
+              totalWithdrawn: Number(data.totalWithdrawn || 0),
+              totalEarned: Number(data.totalEarned || 0),
+              stateSeq: Number(data.stateSeq || 0),
+              walletToken: typeof data.walletToken === 'string' ? data.walletToken : undefined,
+              updatedAt: toIsoString(data.updatedAt)
+            };
+          });
+          handlers.onWallets?.(items);
+        },
+        (err) => logFirestoreWarning(err, OperationType.LIST, 'user_wallets')
+      )
+    );
+  }
+
   return () => {
     unsubscribers.forEach((unsub) => unsub());
   };
@@ -780,6 +955,7 @@ export function subscribeFirestoreUserActivity(
   handlers: {
     onDeposits?: (deposits: DepositRequest[]) => void;
     onWithdrawals?: (withdrawals: WithdrawalRequest[]) => void;
+    onWallet?: (wallet: FirestoreUserWallet) => void;
   }
 ): () => void {
   if (!fbUser?.uid || !fbUser.emailVerified) {
@@ -800,6 +976,7 @@ export function subscribeFirestoreUserActivity(
               return {
                 id: data.id || d.id,
                 userId: cegUserId || data.cegUserId || '',
+                firebaseUid: data.uid || fbUser.uid,
                 userName: data.userName || 'User',
                 userEmail: '',
                 amount: Number(data.amount || 0),
@@ -834,6 +1011,7 @@ export function subscribeFirestoreUserActivity(
               return {
                 id: data.id || d.id,
                 userId: cegUserId || data.cegUserId || '',
+                firebaseUid: data.uid || fbUser.uid,
                 userName: data.userName || 'User',
                 userEmail: data.userEmail || '',
                 amount: Number(data.amount || 0),
@@ -858,6 +1036,30 @@ export function subscribeFirestoreUserActivity(
           handlers.onWithdrawals?.(items);
         },
         (err) => logFirestoreWarning(err, OperationType.LIST, `withdrawals?uid=${fbUser.uid}`)
+      )
+    );
+  }
+
+  if (handlers.onWallet) {
+    unsubscribers.push(
+      onSnapshot(
+        doc(firestoreDb, 'user_wallets', fbUser.uid),
+        (snap) => {
+          if (!snap.exists()) return;
+          const data = snap.data();
+          handlers.onWallet?.({
+            uid: data.uid || fbUser.uid,
+            cegUserId: cegUserId || data.cegUserId || '',
+            balance: Number(data.balance || 0),
+            totalDeposited: Number(data.totalDeposited || 0),
+            totalWithdrawn: Number(data.totalWithdrawn || 0),
+            totalEarned: Number(data.totalEarned || 0),
+            stateSeq: Number(data.stateSeq || 0),
+            walletToken: typeof data.walletToken === 'string' ? data.walletToken : undefined,
+            updatedAt: toIsoString(data.updatedAt)
+          });
+        },
+        (err) => logFirestoreWarning(err, OperationType.GET, `user_wallets/${fbUser.uid}`)
       )
     );
   }

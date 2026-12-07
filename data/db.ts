@@ -1000,12 +1000,25 @@ class DatabaseManager {
               u.id === 'CEG-882941' && (restUser.balance === 2507.55 || restUser.balance === 48.5)
                 ? 0
                 : Number(restUser.totalWithdrawn || 0);
+            const cleanStateSeq =
+              Number.isFinite(Number(restUser.stateSeq)) && Number(restUser.stateSeq) >= 1
+                ? Math.floor(Number(restUser.stateSeq))
+                : 1;
+            const parsedLastAt = new Date(restUser.lastLoginAt || restUser.createdAt || 0).getTime();
+            const cleanStateAt =
+              Number.isFinite(Number(restUser.stateAt)) && Number(restUser.stateAt) > 0
+                ? Number(restUser.stateAt)
+                : Number.isFinite(parsedLastAt) && parsedLastAt > 0
+                ? parsedLastAt
+                : Date.now();
             return {
               ...restUser,
               balance: cleanBalance,
               totalDeposited: cleanDeposited,
               totalEarned: cleanEarned,
               totalWithdrawn: cleanWithdrawn,
+              stateSeq: cleanStateSeq,
+              stateAt: cleanStateAt,
               isVerified,
               paymentBadges,
               whatsappNumber: whatsappNumber || '',
@@ -1404,6 +1417,17 @@ class DatabaseManager {
 
   public shouldFlushSynchronously(): boolean {
     return IS_SERVERLESS_RUNTIME || resolveCloudDbConfig().provider !== 'none';
+  }
+
+  public isCloudConfigured(): boolean {
+    return resolveCloudDbConfig().provider !== 'none';
+  }
+
+  private touchUserState(user: User): void {
+    const prevSeq = Number.isFinite(Number(user.stateSeq)) ? Math.floor(Number(user.stateSeq)) : 0;
+    const prevAt = Number.isFinite(Number(user.stateAt)) ? Number(user.stateAt) : 0;
+    user.stateSeq = Math.max(1, prevSeq + 1);
+    user.stateAt = Math.max(Date.now(), prevAt + 1);
   }
 
   public getStorageDiagnostics() {
@@ -2175,6 +2199,8 @@ class DatabaseManager {
       firstTaskBonusPaid: false,
       notificationPrefs: { pushEnabled: true },
       role: 'user',
+      stateSeq: 1,
+      stateAt: Date.now(),
       createdAt: nowIso,
       lastLoginAt: nowIso
     };
@@ -2276,6 +2302,8 @@ class DatabaseManager {
       firstTaskBonusPaid: false,
       notificationPrefs: { pushEnabled: true },
       role: 'user',
+      stateSeq: 1,
+      stateAt: Date.now(),
       createdAt: nowIso,
       lastLoginAt: nowIso
     };
@@ -2357,6 +2385,7 @@ class DatabaseManager {
     if (!user) throw new Error('User not found');
     user.status = status;
     if (reason !== undefined) user.banReason = reason;
+    this.touchUserState(user);
     this.save();
     this.logAudit('USER_STATUS_CHANGED', `User ${user.id} status changed to ${status}: ${reason || ''}`);
     this.broadcast('user_status_changed', { userId: user.id, status, banReason: user.banReason });
@@ -2380,6 +2409,7 @@ class DatabaseManager {
         }
       }
     }
+    this.touchUserState(user);
     this.save();
     this.logAudit(
       'USER_VERIFIED_TOGGLED',
@@ -2464,6 +2494,7 @@ class DatabaseManager {
       delete this.data.userPasswordHashes[oldId];
     }
     this.rebuildIndexes();
+    this.touchUserState(user);
     this.save();
     this.logAudit(
       'ADMIN_USER_ID_UPDATED',
@@ -2536,6 +2567,7 @@ class DatabaseManager {
       user.telegramLink = normalizedTelegram;
     }
 
+    this.touchUserState(user);
     this.save();
     this.logAudit('USER_PROFILE_UPDATED', `User ${user.name} (${user.id}) updated profile details`);
     this.broadcast('user_updated', user);
@@ -3148,6 +3180,7 @@ class DatabaseManager {
         : {}),
       createdAt: new Date(nowMs).toISOString()
     };
+    order.proofToken = this.signEntityProof('ord', order);
     this.data.orders.unshift(order);
 
     const optSummary =
@@ -3181,6 +3214,7 @@ class DatabaseManager {
     if (!isSellerOrder) {
       this.syncUserVolumeVBadge(user);
     }
+    this.touchUserState(user);
 
     this.save();
     this.logAudit(
@@ -3261,8 +3295,10 @@ class DatabaseManager {
       }
 
       this.syncUserVolumeVBadge(seller);
+      this.touchUserState(seller);
       if (buyer) {
         this.syncUserVolumeVBadge(buyer);
+        this.touchUserState(buyer);
       }
 
       this.save();
@@ -3291,6 +3327,7 @@ class DatabaseManager {
 
     if (buyer && settlementAmount > 0) {
       buyer.balance = Number((buyer.balance + settlementAmount).toFixed(2));
+      this.touchUserState(buyer);
       const refundTx: Transaction = {
         id: this.makeUniqueId('tx-refnd'),
         userId: buyer.id,
@@ -3373,6 +3410,7 @@ class DatabaseManager {
               referrer.totalEarned = Number((referrer.totalEarned + commission).toFixed(2));
               referrer.referralEarnings = Number((referrer.referralEarnings + commission).toFixed(2));
               commissionReferrer = referrer;
+              this.touchUserState(referrer);
               this.data.transactions.unshift({
                 id: this.makeUniqueId('tx-ref'),
                 userId: referrer.id,
@@ -3398,6 +3436,7 @@ class DatabaseManager {
 
       if (buyer) {
         this.syncUserVolumeVBadge(buyer);
+        this.touchUserState(buyer);
       }
       if (commissionReferrer) {
         this.syncUserVolumeVBadge(commissionReferrer);
@@ -3432,6 +3471,7 @@ class DatabaseManager {
 
     if (buyer && settlementAmount > 0 && !alreadyRefunded) {
       buyer.balance = Number((buyer.balance + settlementAmount).toFixed(2));
+      this.touchUserState(buyer);
       this.data.transactions.unshift({
         id: this.makeUniqueId('tx-refnd'),
         userId: buyer.id,
@@ -3524,6 +3564,7 @@ class DatabaseManager {
       notes: `Submitted via ${netLabel} (${selectedNetwork?.estimatedTime || '~2 mins'}) — $${amount.toFixed(2)} USDT (৳${amountBdt.toLocaleString()} BDT @ ৳${bdtRate}/$). Waiting for admin approval.`,
       createdAt: new Date().toISOString()
     };
+    deposit.proofToken = this.signEntityProof('dep', deposit);
 
     this.data.deposits.unshift(deposit);
 
@@ -3571,6 +3612,7 @@ class DatabaseManager {
     this.data.transactions.unshift(depositTx);
 
     this.syncUserVolumeVBadge(user);
+    this.touchUserState(user);
 
     this.save();
     this.logAudit('DEPOSIT_APPROVED', `Admin approved deposit ${deposit.id} ($${deposit.amount} USDT) for ${user.name}`);
@@ -3673,6 +3715,7 @@ class DatabaseManager {
 
     // Deduct USDT equivalent immediately on request to prevent double spending
     user.balance = Math.max(0, Number((user.balance - usdtAmount).toFixed(2)));
+    this.touchUserState(user);
 
     const withdrawal: WithdrawalRequest = {
       id: this.makeUniqueId('wth'),
@@ -3695,6 +3738,7 @@ class DatabaseManager {
       notes: `${selectedMethod.name} payout: ৳${finalAmountBdt.toFixed(2)} BDT net (Charge ${feePct}%: ৳${feeBdt.toFixed(2)} BDT). Awaiting Admin release.`,
       createdAt: new Date().toISOString()
     };
+    withdrawal.proofToken = this.signEntityProof('wth', withdrawal);
 
     this.data.withdrawals.unshift(withdrawal);
 
@@ -3772,6 +3816,7 @@ class DatabaseManager {
     }
 
     this.syncUserVolumeVBadge(user);
+    this.touchUserState(user);
 
     this.save();
     this.logAudit('WITHDRAWAL_APPROVED', `Admin approved ${withdrawal.network} withdrawal ${withdrawal.id} ($${withdrawal.amount} USDT) for ${user.name}`);
@@ -3790,6 +3835,7 @@ class DatabaseManager {
 
     // Refund user balance
     user.balance = Number((user.balance + withdrawal.amount).toFixed(2));
+    this.touchUserState(user);
 
     withdrawal.status = 'rejected';
     withdrawal.processedAt = new Date().toISOString();
@@ -3940,6 +3986,7 @@ class DatabaseManager {
     const nextClaimAt = new Date(Date.now() + ONE_DAY_MS).toISOString();
 
     this.syncUserVolumeVBadge(user);
+    this.touchUserState(user);
     if (firstTaskBonus) {
       const refUser = this.getUserById(firstTaskBonus.referrerId);
       if (refUser) this.syncUserVolumeVBadge(refUser);
@@ -4027,6 +4074,7 @@ class DatabaseManager {
     const nextClaimAt = new Date(Date.now() + intervalMs).toISOString();
 
     this.syncUserVolumeVBadge(user);
+    this.touchUserState(user);
     if (firstTaskBonus) {
       const refUser = this.getUserById(firstTaskBonus.referrerId);
       if (refUser) this.syncUserVolumeVBadge(refUser);
@@ -4111,6 +4159,7 @@ class DatabaseManager {
     const nextClaimAt = new Date(Date.now() + task.cooldownMinutes * 60 * 1000).toISOString();
 
     this.syncUserVolumeVBadge(user);
+    this.touchUserState(user);
     if (firstTaskBonus) {
       const refUser = this.getUserById(firstTaskBonus.referrerId);
       if (refUser) this.syncUserVolumeVBadge(refUser);
@@ -4223,6 +4272,7 @@ class DatabaseManager {
     user.referredBy = referrer.id;
     const referralRecord = this.upsertReferralRecord(referrer, user);
     const stats = this.getReferralStats(referrer.id);
+    this.touchUserState(user);
 
     this.save();
     this.logAudit(
@@ -4581,7 +4631,327 @@ class DatabaseManager {
     return newToken;
   }
 
-  // --- LIFETIME STATELESS USER SESSION TOKENS (Anti-Logout on Serverless Cold Start / Refresh) ---
+  public signEntityProof(kind: 'dep' | 'wth' | 'ord', entity: any): string {
+    const payload = {
+      k: kind,
+      id: String(entity?.id || '').trim(),
+      uid: String(entity?.userId || '').trim().toUpperCase(),
+      amt: Number(Number(entity?.amount ?? entity?.paidAmount ?? entity?.productPrice ?? 0).toFixed(2)),
+      iat: Date.now()
+    };
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.getUserSessionSecret())
+      .update(encoded)
+      .digest('base64url');
+    return `ceg_ent_v1.${encoded}.${sig}`;
+  }
+
+  public verifyEntityProof(kind: 'dep' | 'wth' | 'ord', token?: string): Record<string, any> | null {
+    if (!token || typeof token !== 'string' || !token.startsWith('ceg_ent_v1.')) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [, encoded, sig] = parts;
+    if (!encoded || !sig) return null;
+    const expectedSig = crypto
+      .createHmac('sha256', this.getUserSessionSecret())
+      .update(encoded)
+      .digest('base64url');
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      return null;
+    }
+    try {
+      const decoded = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+      if (!decoded || decoded.k !== kind || typeof decoded.id !== 'string') return null;
+      return decoded;
+    } catch {
+      return null;
+    }
+  }
+
+  private ensureOrFastForwardUserFromSnapshot(
+    userSnapshot?: any,
+    fallback?: { userId?: string; userName?: string; userEmail?: string }
+  ): User | undefined {
+    const rawId = String(userSnapshot?.id || fallback?.userId || '').trim().toUpperCase();
+    if (!rawId) return undefined;
+
+    let user = this.getUserById(rawId);
+    const rawEmail = String(userSnapshot?.email || fallback?.userEmail || '').trim().toLowerCase();
+    if (!user && rawEmail) {
+      user = this.getUserByEmail(rawEmail);
+    }
+
+    if (!user) {
+      const nowIso = new Date().toISOString();
+      let referralCode = normalizeReferralCodeInput(userSnapshot?.referralCode);
+      if (!referralCode || this.userByRefCodeMap.has(referralCode.toUpperCase())) {
+        referralCode = this.generateUniqueReferralCode();
+      }
+      user = {
+        id: rawId,
+        name: String(userSnapshot?.name || fallback?.userName || rawEmail.split('@')[0] || 'User').trim().slice(0, 60),
+        email: rawEmail || `${rawId.toLowerCase()}@user.cryptoearngo.local`,
+        ...(userSnapshot?.googleId ? { googleId: String(userSnapshot.googleId) } : {}),
+        avatar:
+          typeof userSnapshot?.avatar === 'string' && userSnapshot.avatar
+            ? userSnapshot.avatar
+            : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
+        ...(userSnapshot?.country ? { country: String(userSnapshot.country) } : {}),
+        balance: Math.max(0, Number(Number(userSnapshot?.balance || 0).toFixed(2))),
+        totalEarned: Math.max(0, Number(Number(userSnapshot?.totalEarned || 0).toFixed(2))),
+        totalDeposited: Math.max(0, Number(Number(userSnapshot?.totalDeposited || 0).toFixed(2))),
+        totalWithdrawn: Math.max(0, Number(Number(userSnapshot?.totalWithdrawn || 0).toFixed(2))),
+        referralCode,
+        ...(userSnapshot?.referredBy ? { referredBy: String(userSnapshot.referredBy) } : {}),
+        referralEarnings: Math.max(0, Number(Number(userSnapshot?.referralEarnings || 0).toFixed(2))),
+        referralCount: Math.max(0, Math.floor(Number(userSnapshot?.referralCount || 0))),
+        status:
+          userSnapshot?.status === 'banned' || userSnapshot?.status === 'suspended'
+            ? userSnapshot.status
+            : 'active',
+        ...(userSnapshot?.banReason ? { banReason: String(userSnapshot.banReason) } : {}),
+        isVerified: Boolean(userSnapshot?.isVerified),
+        paymentBadges: Array.isArray(userSnapshot?.paymentBadges) ? userSnapshot.paymentBadges : [],
+        firstTaskCompleted: Boolean(userSnapshot?.firstTaskCompleted),
+        firstTaskBonusPaid: Boolean(userSnapshot?.firstTaskBonusPaid),
+        notificationPrefs: { pushEnabled: true },
+        role: userSnapshot?.role === 'admin' ? 'admin' : 'user',
+        stateSeq: Math.max(1, Math.floor(Number(userSnapshot?.stateSeq || 1))),
+        stateAt: Math.max(0, Number(userSnapshot?.stateAt || Date.now())),
+        createdAt: typeof userSnapshot?.createdAt === 'string' ? userSnapshot.createdAt : nowIso,
+        lastLoginAt: nowIso
+      };
+      this.data.users.unshift(user);
+      this.userByIdMap.set(user.id.toUpperCase(), user);
+      if (user.email) {
+        this.userByEmailMap.set(user.email.toLowerCase(), user);
+      }
+      this.userByRefCodeMap.set(user.referralCode.toUpperCase(), user);
+      this.save();
+      return user;
+    }
+
+    if (userSnapshot && !this.isCloudConfigured()) {
+      const inSeq = Number.isFinite(Number(userSnapshot.stateSeq)) ? Math.floor(Number(userSnapshot.stateSeq)) : 0;
+      const inAt = Number.isFinite(Number(userSnapshot.stateAt)) ? Number(userSnapshot.stateAt) : 0;
+      const curSeq = Number.isFinite(Number(user.stateSeq)) ? Math.floor(Number(user.stateSeq)) : 1;
+      const curAt = Number.isFinite(Number(user.stateAt)) ? Number(user.stateAt) : 0;
+      if (inSeq > curSeq || (inSeq === curSeq && inAt > curAt)) {
+        if (Number.isFinite(Number(userSnapshot.balance))) {
+          user.balance = Math.max(0, Number(Number(userSnapshot.balance).toFixed(2)));
+        }
+        if (Number.isFinite(Number(userSnapshot.totalEarned))) {
+          user.totalEarned = Math.max(0, Number(Number(userSnapshot.totalEarned).toFixed(2)));
+        }
+        if (Number.isFinite(Number(userSnapshot.totalDeposited))) {
+          user.totalDeposited = Math.max(0, Number(Number(userSnapshot.totalDeposited).toFixed(2)));
+        }
+        if (Number.isFinite(Number(userSnapshot.totalWithdrawn))) {
+          user.totalWithdrawn = Math.max(0, Number(Number(userSnapshot.totalWithdrawn).toFixed(2)));
+        }
+        if (Number.isFinite(Number(userSnapshot.referralEarnings))) {
+          user.referralEarnings = Math.max(0, Number(Number(userSnapshot.referralEarnings).toFixed(2)));
+        }
+        user.stateSeq = inSeq;
+        user.stateAt = inAt;
+        this.syncUserVolumeVBadge(user, false);
+        this.save();
+      }
+    }
+    return user;
+  }
+
+  public importPendingDepositFromSnapshot(snapshot: any, userSnapshot?: any): DepositRequest | undefined {
+    if (!snapshot || typeof snapshot.id !== 'string' || !snapshot.id.trim()) return undefined;
+    const cleanId = snapshot.id.trim();
+    const existing = this.getDepositById(cleanId);
+    if (existing) {
+      this.ensureOrFastForwardUserFromSnapshot(userSnapshot, {
+        userId: existing.userId,
+        userName: existing.userName,
+        userEmail: existing.userEmail
+      });
+      return existing;
+    }
+
+    const amount = Number(snapshot.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) return undefined;
+
+    if (snapshot.proofToken !== undefined) {
+      const proof = this.verifyEntityProof('dep', String(snapshot.proofToken));
+      const snapUid = String(snapshot.userId || '').trim().toUpperCase();
+      if (
+        !proof ||
+        proof.id !== cleanId ||
+        (snapUid && proof.uid !== snapUid) ||
+        Math.abs(Number(proof.amt) - Number(amount.toFixed(2))) > 0.01
+      ) {
+        return undefined;
+      }
+    }
+
+    const user = this.ensureOrFastForwardUserFromSnapshot(userSnapshot, {
+      userId: snapshot.userId,
+      userName: snapshot.userName,
+      userEmail: snapshot.userEmail
+    });
+    if (!user) return undefined;
+
+    const bdtRate = Math.max(1, Number(snapshot.bdtRate || this.data.settings.bdtExchangeRate || 120));
+    const imported: DepositRequest = {
+      id: cleanId,
+      userId: user.id,
+      userName: String(snapshot.userName || user.name || 'User').trim(),
+      userEmail: String(snapshot.userEmail || user.email || '').trim(),
+      amount: Number(amount.toFixed(2)),
+      amountBdt: Number((snapshot.amountBdt ?? amount * bdtRate).toFixed(2)),
+      bdtRate,
+      txHash: String(snapshot.txHash || `IMPORT-${cleanId}`).trim(),
+      network: String(snapshot.network || 'USDT BEP-20').trim(),
+      walletAddress: String(snapshot.walletAddress || this.data.settings.usdtBep20Address || '').trim(),
+      status: snapshot.status === 'approved' || snapshot.status === 'rejected' ? snapshot.status : 'pending',
+      notes: snapshot.notes ? String(snapshot.notes) : undefined,
+      createdAt: typeof snapshot.createdAt === 'string' ? snapshot.createdAt : new Date().toISOString(),
+      ...(snapshot.processedAt ? { processedAt: String(snapshot.processedAt) } : {}),
+      ...(snapshot.firebaseUid ? { firebaseUid: String(snapshot.firebaseUid) } : {}),
+      ...(snapshot.proofToken ? { proofToken: String(snapshot.proofToken) } : {})
+    };
+    this.data.deposits.unshift(imported);
+    this.save();
+    return imported;
+  }
+
+  public importPendingWithdrawalFromSnapshot(snapshot: any, userSnapshot?: any): WithdrawalRequest | undefined {
+    if (!snapshot || typeof snapshot.id !== 'string' || !snapshot.id.trim()) return undefined;
+    const cleanId = snapshot.id.trim();
+    const existing = this.getWithdrawalById(cleanId);
+    if (existing) {
+      this.ensureOrFastForwardUserFromSnapshot(userSnapshot, {
+        userId: existing.userId,
+        userName: existing.userName,
+        userEmail: existing.userEmail
+      });
+      return existing;
+    }
+
+    const amount = Number(snapshot.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) return undefined;
+
+    if (snapshot.proofToken !== undefined) {
+      const proof = this.verifyEntityProof('wth', String(snapshot.proofToken));
+      const snapUid = String(snapshot.userId || '').trim().toUpperCase();
+      if (
+        !proof ||
+        proof.id !== cleanId ||
+        (snapUid && proof.uid !== snapUid) ||
+        Math.abs(Number(proof.amt) - Number(amount.toFixed(2))) > 0.01
+      ) {
+        return undefined;
+      }
+    }
+
+    const user = this.ensureOrFastForwardUserFromSnapshot(userSnapshot, {
+      userId: snapshot.userId,
+      userName: snapshot.userName,
+      userEmail: snapshot.userEmail
+    });
+    if (!user) return undefined;
+
+    const bdtRate = Math.max(1, Number(snapshot.bdtRate || this.data.settings.bdtExchangeRate || 120));
+    const imported: WithdrawalRequest = {
+      id: cleanId,
+      userId: user.id,
+      userName: String(snapshot.userName || user.name || 'User').trim(),
+      userEmail: String(snapshot.userEmail || user.email || '').trim(),
+      amount: Number(amount.toFixed(2)),
+      network: String(snapshot.network || 'bKash').trim(),
+      methodId: snapshot.methodId ? String(snapshot.methodId).trim() : undefined,
+      toAddress: String(snapshot.toAddress || '').trim(),
+      fee: Number(snapshot.fee || 0),
+      finalAmount: Number(snapshot.finalAmount ?? amount),
+      currency: snapshot.currency === 'USDT' ? 'USDT' : 'BDT',
+      amountBdt: snapshot.amountBdt !== undefined ? Number(snapshot.amountBdt) : Number((amount * bdtRate).toFixed(2)),
+      feeBdt: snapshot.feeBdt !== undefined ? Number(snapshot.feeBdt) : 0,
+      finalAmountBdt: snapshot.finalAmountBdt !== undefined ? Number(snapshot.finalAmountBdt) : Number((amount * bdtRate).toFixed(2)),
+      feePercent: snapshot.feePercent !== undefined ? Number(snapshot.feePercent) : 2.0,
+      bdtRate,
+      status: snapshot.status === 'approved' || snapshot.status === 'rejected' ? snapshot.status : 'pending',
+      notes: snapshot.notes ? String(snapshot.notes) : undefined,
+      txHash: snapshot.txHash ? String(snapshot.txHash) : undefined,
+      createdAt: typeof snapshot.createdAt === 'string' ? snapshot.createdAt : new Date().toISOString(),
+      ...(snapshot.processedAt ? { processedAt: String(snapshot.processedAt) } : {}),
+      ...(snapshot.firebaseUid ? { firebaseUid: String(snapshot.firebaseUid) } : {}),
+      ...(snapshot.proofToken ? { proofToken: String(snapshot.proofToken) } : {})
+    };
+    this.data.withdrawals.unshift(imported);
+    this.save();
+    return imported;
+  }
+
+  public importPendingOrderFromSnapshot(snapshot: any, userSnapshot?: any): Order | undefined {
+    if (!snapshot || typeof snapshot.id !== 'string' || !snapshot.id.trim()) return undefined;
+    const cleanId = snapshot.id.trim();
+    const existing = this.data.orders.find((o) => o.id === cleanId);
+    if (existing) {
+      this.ensureOrFastForwardUserFromSnapshot(userSnapshot, {
+        userId: existing.userId,
+        userEmail: existing.userEmail
+      });
+      return existing;
+    }
+
+    const paidAmt = Number(snapshot.paidAmount ?? snapshot.productPrice ?? 0);
+    if (snapshot.proofToken !== undefined) {
+      const proof = this.verifyEntityProof('ord', String(snapshot.proofToken));
+      const snapUid = String(snapshot.userId || '').trim().toUpperCase();
+      if (
+        !proof ||
+        proof.id !== cleanId ||
+        (snapUid && proof.uid !== snapUid) ||
+        Math.abs(Number(proof.amt) - Number(paidAmt.toFixed(2))) > 0.01
+      ) {
+        return undefined;
+      }
+    }
+
+    const user = this.ensureOrFastForwardUserFromSnapshot(userSnapshot, {
+      userId: snapshot.userId,
+      userEmail: snapshot.userEmail
+    });
+    if (!user) return undefined;
+
+    const imported: Order = {
+      id: cleanId,
+      userId: user.id,
+      userEmail: String(snapshot.userEmail || user.email || '').trim(),
+      productId: String(snapshot.productId || 'prod-1').trim(),
+      productTitle: String(snapshot.productTitle || 'Order Item').trim(),
+      productImage: snapshot.productImage ? String(snapshot.productImage) : undefined,
+      productPrice: Number(snapshot.productPrice || 0),
+      unitPrice: snapshot.unitPrice !== undefined ? Number(snapshot.unitPrice) : undefined,
+      quantity: typeof snapshot.quantity === 'number' && snapshot.quantity >= 1 ? Math.floor(snapshot.quantity) : 1,
+      selectedOptions: snapshot.selectedOptions && typeof snapshot.selectedOptions === 'object' ? snapshot.selectedOptions : undefined,
+      status:
+        snapshot.status === 'completed' || snapshot.status === 'cancelled'
+          ? snapshot.status
+          : 'processing',
+      paymentMode: snapshot.paymentMode === 'delivery_only' ? 'delivery_only' : 'full',
+      deliveryCharge: snapshot.deliveryCharge !== undefined ? Number(snapshot.deliveryCharge) : 0,
+      paidAmount: snapshot.paidAmount !== undefined ? Number(snapshot.paidAmount) : Number(snapshot.productPrice || 0),
+      dueOnDelivery: snapshot.dueOnDelivery !== undefined ? Number(snapshot.dueOnDelivery) : 0,
+      shippingInfo: snapshot.shippingInfo,
+      createdAt: typeof snapshot.createdAt === 'string' ? snapshot.createdAt : new Date().toISOString(),
+      ...(snapshot.proofToken ? { proofToken: String(snapshot.proofToken) } : {})
+    };
+    this.data.orders.unshift(imported);
+    this.save();
+    return imported;
+  }
+
+  // --- LIFETIME STATELESS USER SESSION TOKENS (Anti-Logout & Cross-Container Sync) ---
   private getUserSessionSecret(): string {
     const baseSecret =
       (process.env.SESSION_SECRET || process.env.ADMIN_TOKEN_SECRET || '').trim() ||
@@ -4591,6 +4961,7 @@ class DatabaseManager {
 
   public issueUserSessionToken(user: User): string {
     const payload = {
+      v: 2,
       id: user.id,
       email: (user.email || '').trim().toLowerCase(),
       name: user.name || 'User',
@@ -4601,6 +4972,19 @@ class DatabaseManager {
       referredBy: user.referredBy,
       isVerified: Boolean(user.isVerified),
       role: user.role || 'user',
+      status: user.status || 'active',
+      banReason: user.banReason,
+      balance: Number(Number(user.balance || 0).toFixed(2)),
+      totalEarned: Number(Number(user.totalEarned || 0).toFixed(2)),
+      totalDeposited: Number(Number(user.totalDeposited || 0).toFixed(2)),
+      totalWithdrawn: Number(Number(user.totalWithdrawn || 0).toFixed(2)),
+      referralEarnings: Number(Number(user.referralEarnings || 0).toFixed(2)),
+      totalTransactionVolume: Number(Number(user.totalTransactionVolume || 0).toFixed(2)),
+      hasVolumeVBadge: Boolean(user.hasVolumeVBadge),
+      volumeBadgeUnlockedAt: user.volumeBadgeUnlockedAt,
+      firstTaskCompleted: Boolean(user.firstTaskCompleted),
+      stateSeq: Math.max(1, Math.floor(Number(user.stateSeq || 1))),
+      stateAt: Math.max(0, Number(user.stateAt || 0)),
       createdAt: user.createdAt,
       iat: Date.now()
     };
@@ -4609,11 +4993,17 @@ class DatabaseManager {
       .createHmac('sha256', this.getUserSessionSecret())
       .update(encoded)
       .digest('base64url');
-    return `ceg_usr_v1.${encoded}.${sig}`;
+    return `ceg_usr_v2.${encoded}.${sig}`;
   }
 
   public verifyUserSessionToken(token: string): Record<string, any> | null {
-    if (!token || typeof token !== 'string' || !token.startsWith('ceg_usr_v1.')) return null;
+    if (
+      !token ||
+      typeof token !== 'string' ||
+      (!token.startsWith('ceg_usr_v1.') && !token.startsWith('ceg_usr_v2.'))
+    ) {
+      return null;
+    }
     const parts = token.split('.');
     if (parts.length !== 3) return null;
     const [, encoded, sig] = parts;
@@ -4642,13 +5032,53 @@ class DatabaseManager {
     const payload = this.verifyUserSessionToken(token);
     if (!payload) return null;
 
-    const byId = this.getUserById(payload.id);
-    if (byId) return byId;
-
     const cleanEmail = String(payload.email || '').trim().toLowerCase();
-    if (cleanEmail) {
-      const byEmail = this.getUserByEmail(cleanEmail);
-      if (byEmail) return byEmail;
+    const existing =
+      this.getUserById(payload.id) || (cleanEmail ? this.getUserByEmail(cleanEmail) : undefined);
+
+    if (existing) {
+      if (payload.v === 2 && !this.isCloudConfigured()) {
+        const inSeq = Number.isFinite(Number(payload.stateSeq)) ? Math.floor(Number(payload.stateSeq)) : 0;
+        const inAt = Number.isFinite(Number(payload.stateAt)) ? Number(payload.stateAt) : 0;
+        const curSeq = Number.isFinite(Number(existing.stateSeq)) ? Math.floor(Number(existing.stateSeq)) : 1;
+        const curAt = Number.isFinite(Number(existing.stateAt)) ? Number(existing.stateAt) : 0;
+        if (inSeq > curSeq || (inSeq === curSeq && inAt > curAt)) {
+          existing.balance = Math.max(0, Number(Number(payload.balance || 0).toFixed(2)));
+          existing.totalEarned = Math.max(0, Number(Number(payload.totalEarned || 0).toFixed(2)));
+          existing.totalDeposited = Math.max(0, Number(Number(payload.totalDeposited || 0).toFixed(2)));
+          existing.totalWithdrawn = Math.max(0, Number(Number(payload.totalWithdrawn || 0).toFixed(2)));
+          existing.referralEarnings = Math.max(0, Number(Number(payload.referralEarnings || 0).toFixed(2)));
+          existing.totalTransactionVolume = Math.max(
+            0,
+            Number(Number(payload.totalTransactionVolume || 0).toFixed(2))
+          );
+          existing.hasVolumeVBadge = Boolean(payload.hasVolumeVBadge);
+          if (payload.volumeBadgeUnlockedAt) {
+            existing.volumeBadgeUnlockedAt = String(payload.volumeBadgeUnlockedAt);
+          }
+          existing.firstTaskCompleted = Boolean(existing.firstTaskCompleted || payload.firstTaskCompleted);
+          existing.isVerified = Boolean(payload.isVerified);
+          if (payload.status === 'active' || payload.status === 'suspended' || payload.status === 'banned') {
+            existing.status = payload.status;
+          }
+          if (payload.banReason !== undefined) {
+            existing.banReason = payload.banReason ? String(payload.banReason) : undefined;
+          }
+          if (typeof payload.name === 'string' && payload.name.trim()) {
+            existing.name = payload.name.trim();
+          }
+          if (typeof payload.avatar === 'string' && payload.avatar) {
+            existing.avatar = payload.avatar;
+          }
+          if (payload.country !== undefined) {
+            existing.country = payload.country ? String(payload.country) : undefined;
+          }
+          existing.stateSeq = inSeq;
+          existing.stateAt = inAt;
+          this.save();
+        }
+      }
+      return existing;
     }
 
     const nowIso = new Date().toISOString();
@@ -4667,21 +5097,34 @@ class DatabaseManager {
           ? payload.avatar
           : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80',
       ...(payload.country ? { country: String(payload.country) } : {}),
-      balance: 0,
-      totalEarned: 0,
-      totalDeposited: 0,
-      totalWithdrawn: 0,
+      balance: payload.v === 2 ? Math.max(0, Number(Number(payload.balance || 0).toFixed(2))) : 0,
+      totalEarned: payload.v === 2 ? Math.max(0, Number(Number(payload.totalEarned || 0).toFixed(2))) : 0,
+      totalDeposited: payload.v === 2 ? Math.max(0, Number(Number(payload.totalDeposited || 0).toFixed(2))) : 0,
+      totalWithdrawn: payload.v === 2 ? Math.max(0, Number(Number(payload.totalWithdrawn || 0).toFixed(2))) : 0,
       referralCode,
       ...(payload.referredBy ? { referredBy: String(payload.referredBy) } : {}),
-      referralEarnings: 0,
+      referralEarnings: payload.v === 2 ? Math.max(0, Number(Number(payload.referralEarnings || 0).toFixed(2))) : 0,
       referralCount: 0,
-      status: 'active',
+      ...(payload.v === 2 && Number.isFinite(Number(payload.totalTransactionVolume))
+        ? { totalTransactionVolume: Math.max(0, Number(Number(payload.totalTransactionVolume).toFixed(2))) }
+        : {}),
+      ...(payload.v === 2 && payload.hasVolumeVBadge ? { hasVolumeVBadge: true } : {}),
+      ...(payload.v === 2 && payload.volumeBadgeUnlockedAt
+        ? { volumeBadgeUnlockedAt: String(payload.volumeBadgeUnlockedAt) }
+        : {}),
+      status:
+        payload.v === 2 && (payload.status === 'suspended' || payload.status === 'banned')
+          ? payload.status
+          : 'active',
+      ...(payload.v === 2 && payload.banReason ? { banReason: String(payload.banReason) } : {}),
       isVerified: Boolean(payload.isVerified),
       paymentBadges: [],
-      firstTaskCompleted: false,
+      firstTaskCompleted: Boolean(payload.firstTaskCompleted),
       firstTaskBonusPaid: false,
       notificationPrefs: { pushEnabled: true },
       role: payload.role === 'admin' ? 'admin' : 'user',
+      stateSeq: payload.v === 2 ? Math.max(1, Math.floor(Number(payload.stateSeq || 1))) : 1,
+      stateAt: payload.v === 2 ? Math.max(0, Number(payload.stateAt || 0)) : Date.now(),
       createdAt: typeof payload.createdAt === 'string' ? payload.createdAt : nowIso,
       lastLoginAt: nowIso
     };
