@@ -3,6 +3,7 @@ import { AppProvider, useApp } from './context/AppContext';
 import { AndroidFrame } from './components/AndroidFrame';
 import { ToastContainer } from './components/ToastContainer';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { FloatingApkInstallBanner } from './components/mobile/FloatingApkInstallBanner';
 
 const MainLayout: React.FC = () => {
   const { theme } = useApp();
@@ -23,6 +24,7 @@ const MainLayout: React.FC = () => {
         </div>
       </div>
 
+      <FloatingApkInstallBanner />
       <ToastContainer />
     </div>
   );

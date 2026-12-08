@@ -4,6 +4,13 @@ import { VerifiedBadge } from '../VerifiedBadge';
 import { VolumeVBadge } from '../VolumeVBadge';
 import { DepositMarketLogo } from '../DepositMarketLogo';
 import {
+  DEFAULT_VIDEO_THUMBNAIL,
+  getYouTubeEmbedUrl,
+  getYouTubeThumbnailUrl,
+  isYouTubeUrl,
+  resolveVideoThumbnailUrl
+} from '../../utils/videoUrl';
+import {
   Zap,
   Play,
   X,
@@ -127,7 +134,10 @@ export const MobileHome: React.FC = () => {
           </div>
 
           <div className="flex space-x-3 overflow-x-auto pb-2 scrollbar-none snap-x">
-            {videoBanners.map((video) => (
+            {videoBanners.map((video) => {
+              const cardThumb = resolveVideoThumbnailUrl(video.videoUrl, video.thumbnail);
+              const isYt = isYouTubeUrl(video.videoUrl);
+              return (
               <div
                 key={video.id}
                 onClick={() => setSelectedVideo(video)}
@@ -135,15 +145,30 @@ export const MobileHome: React.FC = () => {
               >
                 <div className="relative h-32 w-full bg-slate-950">
                   <img
-                    src={video.thumbnail}
+                    src={cardThumb}
                     alt={video.title}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const fallbackYt = getYouTubeThumbnailUrl(video.videoUrl);
+                      const target = e.currentTarget;
+                      if (fallbackYt && target.src !== fallbackYt) {
+                        target.src = fallbackYt;
+                      } else if (!target.src.endsWith(DEFAULT_VIDEO_THUMBNAIL)) {
+                        target.src = DEFAULT_VIDEO_THUMBNAIL;
+                      }
+                    }}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   />
                   <div className="absolute inset-0 bg-slate-950/40 group-hover:bg-slate-950/20 flex items-center justify-center transition-colors">
-                    <div className="w-10 h-10 rounded-full bg-amber-500/90 text-slate-950 flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
-                      <Play className="w-5 h-5 fill-slate-950 ml-0.5" />
+                    <div className={`w-10 h-10 rounded-full ${isYt ? 'bg-rose-600/95 text-white' : 'bg-amber-500/90 text-slate-950'} flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform`}>
+                      <Play className={`w-5 h-5 ${isYt ? 'fill-white' : 'fill-slate-950'} ml-0.5`} />
                     </div>
                   </div>
+                  {isYt && (
+                    <span className="absolute top-2 left-2 text-[10px] font-extrabold bg-rose-600/95 text-white px-1.5 py-0.5 rounded uppercase tracking-wide shadow">
+                      YouTube
+                    </span>
+                  )}
                   {video.duration && (
                     <span className="absolute bottom-2 right-2 text-[10px] bg-slate-950/80 text-white px-1.5 py-0.5 rounded font-mono">
                       {video.duration}
@@ -159,7 +184,8 @@ export const MobileHome: React.FC = () => {
                   </p>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -368,34 +394,52 @@ export const MobileHome: React.FC = () => {
       </div>
 
       {/* VIDEO MODAL PLAYER */}
-      {selectedVideo && (
+      {selectedVideo && (() => {
+        const ytEmbedUrl = getYouTubeEmbedUrl(selectedVideo.videoUrl, true);
+        return (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 p-safe">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between p-3 border-b border-slate-800">
-              <span className="text-xs font-bold text-white truncate max-w-[200px]">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800">
+              <span className="text-xs font-bold text-white truncate max-w-[260px]">
                 {selectedVideo.title}
               </span>
               <button
+                type="button"
                 onClick={() => setSelectedVideo(null)}
-                className="text-slate-400 hover:text-white p-1 rounded-full"
+                aria-label="Close video player"
+                className="text-slate-400 hover:text-white min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="relative aspect-video bg-black">
-              <video
-                src={selectedVideo.videoUrl}
-                controls
-                autoPlay
-                className="w-full h-full object-contain"
-              />
+              {ytEmbedUrl ? (
+                <iframe
+                  src={ytEmbedUrl}
+                  title={selectedVideo.title || 'YouTube Video Guide'}
+                  className="w-full h-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                />
+              ) : (
+                <video
+                  src={selectedVideo.videoUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="w-full h-full object-contain"
+                />
+              )}
             </div>
-            <div className="p-3 text-xs text-slate-300">
-              <p>{selectedVideo.description}</p>
-            </div>
+            {selectedVideo.description && (
+              <div className="p-3 text-xs text-slate-300">
+                <p>{selectedVideo.description}</p>
+              </div>
+            )}
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

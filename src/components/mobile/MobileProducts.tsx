@@ -1,6 +1,11 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { PRODUCT_IMAGE_PRESETS, resolveProductImage } from '../../utils/productImages';
+import {
+  PRODUCT_IMAGE_PRESETS,
+  resolveProductImage,
+  resolveProductMediaUrl,
+  getProductGalleryImages
+} from '../../utils/productImages';
 import { apiFetch, isUsingLocalNativeBackend } from '../../utils/apiTransport';
 import {
   prepareImageForVisualSearch,
@@ -43,7 +48,11 @@ import {
   Check,
   ZoomIn,
   Mail,
-  FileText
+  FileText,
+  ChevronLeft,
+  ChevronRight,
+  Play,
+  Video
 } from 'lucide-react';
 import { Product, OrderPaymentMode, ProductCustomOptionGroup } from '../../types';
 
@@ -107,6 +116,7 @@ export const MobileProducts: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [activeMediaIndex, setActiveMediaIndex] = useState<number>(0);
   const [modalTab, setModalTab] = useState<'details' | 'checkout'>('details');
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
@@ -124,6 +134,11 @@ export const MobileProducts: React.FC = () => {
   const [shippingNote, setShippingNote] = useState('');
   const [checkoutError, setCheckoutError] = useState('');
   const [isBuying, setIsBuying] = useState(false);
+  const buyInFlightRef = useRef(false);
+  const checkoutAttemptKeyRef = useRef('');
+
+  const createCheckoutAttemptKey = () =>
+    `ordreq-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
   // Review / comment state
   const [commentText, setCommentText] = useState('');
@@ -211,6 +226,7 @@ export const MobileProducts: React.FC = () => {
         }
       }
       setSelectedProduct(target);
+      setActiveMediaIndex(0);
       setModalTab('details');
       setSelectedOptions(defaults);
       setQuantity(1);
@@ -222,6 +238,7 @@ export const MobileProducts: React.FC = () => {
       setShippingPostalCode('');
       setShippingNote('');
       setCheckoutError('');
+      checkoutAttemptKeyRef.current = createCheckoutAttemptKey();
       setCommentText('');
       setCommentRating(5);
       setCommentError('');
@@ -368,6 +385,7 @@ export const MobileProducts: React.FC = () => {
       }
     }
     setSelectedProduct(product);
+    setActiveMediaIndex(0);
     setModalTab(initialTab);
     setSelectedOptions(defaults);
     setQuantity(1);
@@ -379,6 +397,7 @@ export const MobileProducts: React.FC = () => {
     setShippingPostalCode('');
     setShippingNote('');
     setCheckoutError('');
+    checkoutAttemptKeyRef.current = createCheckoutAttemptKey();
     setCommentText('');
     setCommentRating(5);
     setCommentError('');
@@ -397,7 +416,7 @@ export const MobileProducts: React.FC = () => {
 
   const handlePurchase = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!selectedProduct) return;
+    if (!selectedProduct || buyInFlightRef.current || isBuying) return;
 
     if (!currentUser) {
       setIsAuthModalOpen(true);
@@ -447,28 +466,43 @@ export const MobileProducts: React.FC = () => {
       return;
     }
 
+    if (!checkoutAttemptKeyRef.current) {
+      checkoutAttemptKeyRef.current = createCheckoutAttemptKey();
+    }
+    const requestKey = checkoutAttemptKeyRef.current;
+
+    buyInFlightRef.current = true;
     setCheckoutError('');
     setIsBuying(true);
-    const res = await buyProduct(selectedProduct.id, {
-      paymentMode,
-      quantity,
-      selectedOptions,
-      shippingInfo: {
-        fullName: cleanName,
-        phone: cleanPhone,
-        city: cleanCity,
-        address: cleanAddress,
-        ...(shippingPostalCode.trim() ? { postalCode: shippingPostalCode.trim() } : {}),
-        ...(shippingNote.trim() ? { note: shippingNote.trim() } : {})
-      }
-    });
-    setIsBuying(false);
+    try {
+      const res = await buyProduct(selectedProduct.id, {
+        paymentMode,
+        quantity,
+        selectedOptions,
+        clientRequestId: requestKey,
+        shippingInfo: {
+          fullName: cleanName,
+          phone: cleanPhone,
+          city: cleanCity,
+          address: cleanAddress,
+          ...(shippingPostalCode.trim() ? { postalCode: shippingPostalCode.trim() } : {}),
+          ...(shippingNote.trim() ? { note: shippingNote.trim() } : {})
+        }
+      });
 
-    if (res.success) {
-      setSelectedProduct(null);
-      setActiveTab('orders');
-    } else if (res.error) {
-      setCheckoutError(res.error);
+      if (res.success) {
+        checkoutAttemptKeyRef.current = '';
+        setShippingNote('');
+        setQuantity(1);
+        setModalTab('details');
+        setSelectedProduct(null);
+        setActiveTab('orders');
+      } else if (res.error) {
+        setCheckoutError(res.error);
+      }
+    } finally {
+      buyInFlightRef.current = false;
+      setIsBuying(false);
     }
   };
 
@@ -873,6 +907,14 @@ export const MobileProducts: React.FC = () => {
                           <span className="text-[11px] text-slate-400 line-clamp-2 font-medium">
                             {product.title}
                           </span>
+                        </div>
+                      )}
+                      {(getProductGalleryImages(product).length > 1 || product.video) && (
+                        <div className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-slate-950/80 text-[10px] font-semibold text-slate-100 flex items-center gap-1.5 tabular-nums">
+                          {product.video && <Play className="w-2.5 h-2.5 text-sky-400 fill-sky-400" />}
+                          {getProductGalleryImages(product).length > 1 && (
+                            <span>{getProductGalleryImages(product).length} photos</span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -2194,33 +2236,129 @@ export const MobileProducts: React.FC = () => {
       {selectedProduct && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 p-safe">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
-            {/* Hero Product Image */}
-            <div className="relative h-44 w-full bg-slate-950 shrink-0 overflow-hidden">
-              {!failedImages[selectedProduct.id] ? (
-                <img
-                  src={resolveProductImage(selectedProduct.image)}
-                  alt={selectedProduct.title}
-                  referrerPolicy="no-referrer"
-                  onError={() => markImageFailed(selectedProduct.id)}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 to-slate-950 p-4 text-center">
-                  <ShoppingBag className="w-10 h-10 text-slate-600 mb-1.5" />
-                  <span className="text-xs text-slate-400 font-semibold">
-                    {selectedProduct.title}
-                  </span>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => setSelectedProduct(null)}
-                className="absolute top-3 right-3 w-10 h-10 rounded-full bg-slate-950/85 text-white flex items-center justify-center hover:bg-slate-900 border border-slate-700"
-                aria-label="Close modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            {/* Daraz-Style Interactive Multi-Photo & Video Gallery */}
+            {(() => {
+              const galleryImgs = getProductGalleryImages(selectedProduct);
+              const slides: Array<{ type: 'image' | 'video'; url: string }> = galleryImgs.map((raw) => ({
+                type: 'image',
+                url: resolveProductImage(raw)
+              }));
+              const resolvedVideo = selectedProduct.video
+                ? resolveProductMediaUrl(selectedProduct.video)
+                : '';
+              if (resolvedVideo) {
+                slides.push({ type: 'video', url: resolvedVideo });
+              }
+              if (slides.length === 0) {
+                slides.push({ type: 'image', url: resolveProductImage(selectedProduct.image) });
+              }
+              const safeIdx = Math.max(0, Math.min(activeMediaIndex, slides.length - 1));
+              const activeSlide = slides[safeIdx];
+              const slideErrorKey = `${selectedProduct.id}-${safeIdx}`;
+
+              return (
+                <>
+                  <div className="relative h-56 sm:h-64 w-full bg-slate-950 shrink-0 overflow-hidden">
+                    {activeSlide.type === 'video' ? (
+                      <video
+                        key={activeSlide.url}
+                        src={activeSlide.url}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-contain bg-black"
+                      />
+                    ) : !failedImages[slideErrorKey] ? (
+                      <img
+                        src={activeSlide.url}
+                        alt={selectedProduct.title}
+                        referrerPolicy="no-referrer"
+                        onError={() => markImageFailed(slideErrorKey)}
+                        className="w-full h-full object-contain bg-slate-950"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 to-slate-950 p-4 text-center">
+                        <ShoppingBag className="w-10 h-10 text-slate-600 mb-1.5" />
+                        <span className="text-xs text-slate-400 font-semibold">
+                          {selectedProduct.title}
+                        </span>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProduct(null)}
+                      className="absolute top-3 right-3 w-10 h-10 rounded-full bg-slate-950/85 text-white flex items-center justify-center hover:bg-slate-900 border border-slate-700 z-10"
+                      aria-label="Close modal"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+
+                    {slides.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveMediaIndex((prev) => (prev - 1 + slides.length) % slides.length)
+                          }
+                          aria-label="Previous media"
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-950/75 hover:bg-slate-900 text-white flex items-center justify-center border border-slate-700/80"
+                        >
+                          <ChevronLeft className="w-5 h-5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveMediaIndex((prev) => (prev + 1) % slides.length)}
+                          aria-label="Next media"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-950/75 hover:bg-slate-900 text-white flex items-center justify-center border border-slate-700/80"
+                        >
+                          <ChevronRight className="w-5 h-5" />
+                        </button>
+                        <span className="absolute bottom-2.5 right-3 px-2 py-0.5 rounded bg-slate-950/85 text-[11px] font-bold text-slate-200 tabular-nums">
+                          {safeIdx + 1} / {slides.length}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {slides.length > 1 && (
+                    <div className="px-3 py-2 bg-slate-950/90 border-b border-slate-800 flex items-center gap-2 overflow-x-auto shrink-0">
+                      {slides.map((slide, idx) => {
+                        const isSelected = idx === safeIdx;
+                        return (
+                          <button
+                            key={`${slide.type}-${idx}`}
+                            type="button"
+                            onClick={() => setActiveMediaIndex(idx)}
+                            className={`relative w-12 h-12 rounded-lg overflow-hidden border-2 shrink-0 transition-all ${
+                              isSelected
+                                ? 'border-amber-400 ring-1 ring-amber-400/50'
+                                : 'border-slate-800 opacity-75 hover:opacity-100'
+                            }`}
+                          >
+                            {slide.type === 'video' ? (
+                              <div className="w-full h-full bg-slate-900 flex flex-col items-center justify-center gap-0.5 text-sky-400">
+                                <Video className="w-4 h-4" />
+                                <span className="text-[9px] font-bold uppercase text-slate-200">
+                                  Video
+                                </span>
+                              </div>
+                            ) : (
+                              <img
+                                src={slide.url}
+                                alt={`${selectedProduct.title} ${idx + 1}`}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             {/* Modal Tabs */}
             <div className="px-4 pt-3 pb-2 bg-slate-900 border-b border-slate-800 shrink-0">
@@ -2241,7 +2379,12 @@ export const MobileProducts: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setModalTab('checkout')}
+                  onClick={() => {
+                    if (!checkoutAttemptKeyRef.current) {
+                      checkoutAttemptKeyRef.current = createCheckoutAttemptKey();
+                    }
+                    setModalTab('checkout');
+                  }}
                   className={`flex-1 min-h-[40px] text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
                     modalTab === 'checkout'
                       ? 'bg-amber-500 text-slate-950'
@@ -2874,7 +3017,12 @@ export const MobileProducts: React.FC = () => {
                       selectedProduct.stock <= 0 ||
                       Boolean(currentUser && selectedProduct.sellerId && selectedProduct.sellerId === currentUser.id)
                     }
-                    onClick={() => setModalTab('checkout')}
+                    onClick={() => {
+                      if (!checkoutAttemptKeyRef.current) {
+                        checkoutAttemptKeyRef.current = createCheckoutAttemptKey();
+                      }
+                      setModalTab('checkout');
+                    }}
                     className="flex-1 min-h-[44px] rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center gap-1.5"
                   >
                     <span>

@@ -27,6 +27,7 @@ import {
   ProductComment
 } from '../types';
 import { resolveAbsoluteApkUrl, normalizeReferralCodeInput } from './publicUrl';
+import { resolveVideoThumbnailUrl } from './videoUrl';
 
 const STORAGE_KEY = 'ceg_native_db_v1';
 const DEFAULT_ADMIN_PASSWORD = '55664411Aa';
@@ -53,7 +54,7 @@ const DEFAULT_PRODUCT_IMAGE = '/src/assets/images/ecommerce_smartwatch_pro_17963
 function sanitizeProductImageUrl(raw: unknown): string {
   const input = String(raw ?? '').trim();
   if (!input) return DEFAULT_PRODUCT_IMAGE;
-  if (input.startsWith('/src/assets/') || input.startsWith('/assets/')) {
+  if (input.startsWith('/src/assets/') || input.startsWith('/assets/') || input.startsWith('/uploads/')) {
     return input.slice(0, 500);
   }
   if (/^https?:\/\//i.test(input)) {
@@ -63,6 +64,37 @@ function sanitizeProductImageUrl(raw: unknown): string {
     return input;
   }
   return DEFAULT_PRODUCT_IMAGE;
+}
+
+function sanitizeProductImagesListNative(rawImages: unknown, fallbackPrimary?: unknown): string[] | undefined {
+  const out: string[] = [];
+  if (Array.isArray(rawImages)) {
+    for (const item of rawImages) {
+      const s = String(item ?? '').trim();
+      if (!s) continue;
+      const clean = sanitizeProductImageUrl(s);
+      if (!out.includes(clean)) {
+        out.push(clean);
+        if (out.length >= 8) break;
+      }
+    }
+  }
+  if (out.length === 0 && fallbackPrimary) {
+    out.push(sanitizeProductImageUrl(fallbackPrimary));
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeProductVideoUrlNative(raw: unknown): string | undefined {
+  const input = String(raw ?? '').trim();
+  if (!input) return undefined;
+  if (input.startsWith('/uploads/') || input.startsWith('/assets/') || /^https?:\/\//i.test(input)) {
+    return input.slice(0, 1000);
+  }
+  if (/^data:video\/(mp4|webm|quicktime|ogg);base64,/i.test(input) && input.length <= 8_000_000) {
+    return input;
+  }
+  return undefined;
 }
 
 function sanitizeWhatsappNumber(raw: unknown): string {
@@ -650,6 +682,7 @@ function createSeedData(): NativeDatabaseSchema {
 
 class NativeBackendEngine {
   private data: NativeDatabaseSchema;
+  private recentOrderRequestMap = new Map<string, { timestamp: number; response: any }>();
 
   constructor() {
     this.data = this.load();
@@ -1586,18 +1619,46 @@ class NativeBackendEngine {
         return json({ success: true, user, userSessionToken: `ceg_usr_local_${user.id}` });
       }
 
-      // AUTH: ADMIN LOGIN
+      // AUTH: ADMIN LOGIN (Any verified active user via Username/Email/ID + Password)
       if (method === 'POST' && pathname === '/api/auth/admin-login') {
-        const { email, password, userId } = body || {};
-        const appUser = userId ? this.getUserById(userId) : undefined;
+        const { email, username, password, userId } = body || {};
+        const identifierRaw = String(username || email || '').trim();
+        const identifierNorm = identifierRaw.toLowerCase();
+        const isLegacyAdminIdentifier =
+          identifierNorm === 'admin@cryptoearngo.com' || identifierNorm === 'admin';
+
+        let appUser = userId ? this.getUserById(userId) : undefined;
+        if (!appUser && identifierRaw && !isLegacyAdminIdentifier) {
+          appUser = this.data.users.find((u) => {
+            const uEmail = String(u.email || '').trim().toLowerCase();
+            const uName = String(u.name || '').trim().toLowerCase();
+            const uId = String(u.id || '').trim().toLowerCase();
+            return uEmail === identifierNorm || uName === identifierNorm || uId === identifierNorm;
+          });
+        }
+
         if (!appUser || !appUser.isVerified || appUser.status !== 'active') {
-          return json({ error: 'Only verified accounts can access the Admin Panel.' }, 403);
+          return json({ error: 'Only verified active accounts can access the Admin Panel.' }, 403);
         }
-        const normalizedEmail = String(email || '').trim().toLowerCase();
-        const isValidEmail = normalizedEmail === 'admin@cryptoearngo.com' || normalizedEmail === 'admin';
-        if (!isValidEmail || password !== this.data.adminPassword) {
-          return json({ error: 'Invalid admin email or password!' }, 401);
+
+        const storedUserPassword = this.data.userPasswords?.[appUser.id] || '123456';
+        const matchesUserPassword =
+          Boolean(password) &&
+          (storedUserPassword === password || (storedUserPassword === '123456' && password === '123456'));
+        const matchesAdminPassword = Boolean(password) && password === this.data.adminPassword;
+        if (!matchesUserPassword && !matchesAdminPassword) {
+          return json({ error: 'Invalid username/email or password!' }, 401);
         }
+
+        const matchesIdentifier =
+          isLegacyAdminIdentifier ||
+          String(appUser.email || '').trim().toLowerCase() === identifierNorm ||
+          String(appUser.name || '').trim().toLowerCase() === identifierNorm ||
+          String(appUser.id || '').trim().toLowerCase() === identifierNorm;
+        if (!matchesIdentifier) {
+          return json({ error: 'Username or email does not match your verified account.' }, 401);
+        }
+
         const token = randomHexToken(24);
         this.data.adminTokens.push(token);
         this.data.adminTokenOwners[token] = appUser.id;
@@ -1607,14 +1668,16 @@ class NativeBackendEngine {
           removed.forEach((tok) => delete this.data.adminTokenOwners[tok]);
         }
         this.save();
-        this.logAudit('ADMIN_LOGIN', `Administrator authenticated via verified account (${appUser.id})`);
+        this.logAudit('ADMIN_LOGIN', `Administrator authenticated via verified account (${appUser.name} / ${appUser.id})`);
         return json({
           success: true,
           token,
+          user: appUser,
+          userSessionToken: `ceg_usr_local_${appUser.id}`,
           admin: {
-            id: 'ADMIN-001',
-            name: 'Chief Platform Administrator',
-            email: 'admin@cryptoearngo.com',
+            id: appUser.id,
+            name: appUser.name,
+            email: appUser.email,
             role: 'admin'
           }
         });
@@ -1989,8 +2052,25 @@ class NativeBackendEngine {
           paymentMode: rawMode,
           shippingInfo: rawShipping,
           quantity: rawQty,
-          selectedOptions: rawOptions
+          selectedOptions: rawOptions,
+          clientRequestId
         } = body || {};
+        const cleanReqKey =
+          typeof clientRequestId === 'string' && clientRequestId.trim()
+            ? `${String(userId || '').trim()}::${clientRequestId.trim().slice(0, 120)}`
+            : '';
+        const nowReqTs = Date.now();
+        for (const [k, entry] of this.recentOrderRequestMap.entries()) {
+          if (nowReqTs - entry.timestamp > 5 * 60 * 1000) {
+            this.recentOrderRequestMap.delete(k);
+          }
+        }
+        if (cleanReqKey) {
+          const existingReq = this.recentOrderRequestMap.get(cleanReqKey);
+          if (existingReq) {
+            return json(existingReq.response);
+          }
+        }
         const user = this.getUserById(userId);
         if (!user) return json({ error: 'User not found' }, 400);
         if (user.status !== 'active') return json({ error: `Account is ${user.status}. Purchases are disabled.` }, 400);
@@ -2127,7 +2207,20 @@ class NativeBackendEngine {
         }
         this.save();
         this.emit('order_created', { order, user, product });
-        return json({ success: true, order, updatedBalance: user.balance, user, userSessionToken: `ceg_usr_local_${user.id}` });
+        const buyResponse = {
+          success: true,
+          order,
+          updatedBalance: user.balance,
+          user,
+          userSessionToken: `ceg_usr_local_${user.id}`
+        };
+        if (cleanReqKey) {
+          this.recentOrderRequestMap.set(cleanReqKey, {
+            timestamp: Date.now(),
+            response: buyResponse
+          });
+        }
+        return json(buyResponse);
       }
 
       // VERIFIED SELLER MARKETPLACE & ESCROW ORDERS
@@ -2274,6 +2367,27 @@ class NativeBackendEngine {
             }
             if (patch.stock !== undefined) patch.stock = Math.max(0, Math.floor(Number(patch.stock) || 0));
             if (patch.isAvailable !== undefined) patch.isAvailable = Boolean(patch.isAvailable);
+            if (patch.images !== undefined) {
+              const cleanImages = sanitizeProductImagesListNative(patch.images, patch.image ?? p.image);
+              if (cleanImages && cleanImages.length > 0) {
+                patch.images = cleanImages;
+                patch.image = cleanImages[0];
+              } else {
+                delete patch.images;
+                delete p.images;
+              }
+            }
+            if (patch.video === null || patch.video === '') {
+              delete patch.video;
+              delete p.video;
+            } else if (patch.video !== undefined) {
+              const cleanVideo = sanitizeProductVideoUrlNative(patch.video);
+              if (cleanVideo) patch.video = cleanVideo;
+              else {
+                delete patch.video;
+                delete p.video;
+              }
+            }
             Object.assign(p, patch);
             this.save();
             this.emit('product_updated', { action: 'update', product: p });
@@ -2947,11 +3061,16 @@ class NativeBackendEngine {
                 .filter((g: any) => g.name && g.values.length > 0)
                 .slice(0, 6)
             : [];
+          const cleanImages = sanitizeProductImagesListNative(body?.images, body?.image);
+          const cleanVideo = sanitizeProductVideoUrlNative(body?.video);
           const prod: Product = {
             ...body,
             title: String(body.title || 'Untitled Product').trim().slice(0, 140),
             description: String(body.description || '').trim().slice(0, 1200),
             category: String(body.category || 'General').trim().slice(0, 60),
+            image: cleanImages?.[0] || sanitizeProductImageUrl(body?.image),
+            ...(cleanImages && cleanImages.length > 0 ? { images: cleanImages } : {}),
+            ...(cleanVideo ? { video: cleanVideo } : {}),
             price,
             ...(hasOriginalPrice ? { originalPrice: parsedOriginal } : {}),
             ...(hasCustomDelivery ? { deliveryCharge: Number(Math.min(10000, Number(rawDelivery)).toFixed(2)) } : {}),
@@ -3018,6 +3137,31 @@ class NativeBackendEngine {
               } else {
                 delete patch.deliveryCharge;
                 delete p.deliveryCharge;
+              }
+            }
+            if (patch.image !== undefined) {
+              patch.image = sanitizeProductImageUrl(patch.image);
+            }
+            if (patch.images !== undefined) {
+              const cleanImages = sanitizeProductImagesListNative(patch.images, patch.image ?? p.image);
+              if (cleanImages && cleanImages.length > 0) {
+                patch.images = cleanImages;
+                patch.image = cleanImages[0];
+              } else {
+                delete patch.images;
+                delete p.images;
+              }
+            }
+            if (patch.video === null || patch.video === '') {
+              delete patch.video;
+              delete p.video;
+            } else if (patch.video !== undefined) {
+              const cleanVideo = sanitizeProductVideoUrlNative(patch.video);
+              if (cleanVideo) {
+                patch.video = cleanVideo;
+              } else {
+                delete patch.video;
+                delete p.video;
               }
             }
             Object.assign(p, patch);
@@ -3449,14 +3593,17 @@ class NativeBackendEngine {
             if (!Array.isArray(body?.videos)) {
               return json({ error: 'Valid videos array is required.' }, 400);
             }
-            this.data.videoBanners = body.videos.slice(0, 30).map((v: any, idx: number) => ({
-              id: String(v?.id || `vid-${Date.now()}-${idx}`).trim().slice(0, 64),
-              title: String(v?.title || 'Video Guide').trim().slice(0, 120) || 'Video Guide',
-              description: String(v?.description || '').trim().slice(0, 300),
-              videoUrl: String(v?.videoUrl || '').trim().slice(0, 1000),
-              thumbnail: String(v?.thumbnail || '').trim() || '/assets/aistudio/1796299890357_ba019587.jpg',
-              duration: String(v?.duration || '1:30').trim().slice(0, 20)
-            }));
+            this.data.videoBanners = body.videos.slice(0, 30).map((v: any, idx: number) => {
+              const videoUrl = String(v?.videoUrl || '').trim().slice(0, 1000);
+              return {
+                id: String(v?.id || `vid-${Date.now()}-${idx}`).trim().slice(0, 64),
+                title: String(v?.title || 'Video Guide').trim().slice(0, 120) || 'Video Guide',
+                description: String(v?.description || '').trim().slice(0, 300),
+                videoUrl,
+                thumbnail: resolveVideoThumbnailUrl(videoUrl, String(v?.thumbnail || '').trim()),
+                duration: String(v?.duration || '1:30').trim().slice(0, 20)
+              };
+            });
             this.save();
             this.emit('content_updated', { videoBanners: this.data.videoBanners });
             return json({ success: true, videos: this.data.videoBanners });

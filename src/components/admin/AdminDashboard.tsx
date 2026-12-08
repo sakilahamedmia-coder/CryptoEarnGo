@@ -73,11 +73,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
   };
 
   // Login form states
-  const [email, setEmail] = useState('admin@cryptoearngo.com');
+  const [email, setEmail] = useState(() => currentUser?.name || currentUser?.email || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+
+  React.useEffect(() => {
+    if (!email && currentUser) {
+      setEmail(currentUser.name || currentUser.email || '');
+    }
+  }, [currentUser, email]);
 
   const pendingQueueCount =
     (adminStats?.pendingDepositsCount || 0) + (adminStats?.pendingWithdrawalsCount || 0);
@@ -123,8 +129,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
     { id: 'security', label: 'Security & Password', shortLabel: 'Security', icon: KeyRound }
   ];
 
-  // STRICT VERIFIED-ACCOUNT GUARD
-  if (!currentUser || !currentUser.isVerified) {
+  // STRICT VERIFIED-ACCOUNT GUARD (allows direct login when signed out, blocks unverified signed-in users)
+  if (currentUser && !currentUser.isVerified) {
     return (
       <div
         className={`${
@@ -140,7 +146,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
               Verified Account Required
             </h2>
             <p className="text-xs text-slate-400 leading-relaxed">
-              The Admin Panel is secured inside this Android app&apos;s Profile section and can only be accessed by <span className="text-amber-400 font-bold">Verified</span> accounts.
+              The Admin Panel can only be accessed by <span className="text-amber-400 font-bold">Verified</span> accounts using their username &amp; password.
             </p>
           </div>
           {onClose && (
@@ -164,7 +170,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
     setIsLoading(true);
     const ok = await adminLogin(password, email);
     if (!ok) {
-      setAuthError('Incorrect password or your account is not verified!');
+      setAuthError('Invalid verified username/email or password!');
     }
     setIsLoading(false);
   };
@@ -201,13 +207,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
               In-App Admin Panel
             </h2>
             <p className="text-xs text-slate-400">
-              Sign in with your admin password from a verified account.
+              Sign in with your verified username, email, or User ID &amp; password.
             </p>
-            <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-200">
-              <span>{currentUser.name}</span>
-              <VerifiedBadge variant="colorful" size="sm" />
-              <span className="text-amber-400 font-mono">({currentUser.id})</span>
-            </div>
+            {currentUser && (
+              <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-200">
+                <span>{currentUser.name}</span>
+                <VerifiedBadge variant="colorful" size="sm" />
+                <span className="text-amber-400 font-mono">({currentUser.id})</span>
+              </div>
+            )}
           </div>
 
           {authError && (
@@ -220,20 +228,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
           <form onSubmit={handleAdminAuth} className="space-y-4">
             <div>
               <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                Admin Email
+                Verified Username / Email / ID
               </label>
               <input
                 type="text"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                placeholder="Enter username, email, or CEG-ID..."
                 className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
               />
             </div>
 
             <div>
               <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                Admin Password
+                Password
               </label>
               <div className="relative">
                 <input
@@ -241,7 +250,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter admin password..."
+                  placeholder="Enter your password or admin password..."
                   className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 pr-11 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
                 />
                 <button

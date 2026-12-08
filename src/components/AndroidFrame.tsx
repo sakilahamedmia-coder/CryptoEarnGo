@@ -67,7 +67,7 @@ export const AndroidFrame: React.FC = () => {
       case 'wallet':
         return <MobileWallet />;
       case 'profile':
-        if (isProfileAdminOpen && currentUser?.isVerified) {
+        if (isProfileAdminOpen && (!currentUser || currentUser.isVerified)) {
           return (
             <AdminDashboard
               inApp

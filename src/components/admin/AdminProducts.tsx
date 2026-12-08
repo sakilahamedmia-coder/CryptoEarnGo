@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
-import { PRODUCT_IMAGE_PRESETS, resolveProductImage } from '../../utils/productImages';
+import { PRODUCT_IMAGE_PRESETS, resolveProductImage, getProductGalleryImages } from '../../utils/productImages';
+import { ProductMediaUploader } from './ProductMediaUploader';
 import {
   ShoppingBag,
   Plus,
@@ -16,7 +17,9 @@ import {
   CheckCircle,
   Eye,
   EyeOff,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Video,
+  Images
 } from 'lucide-react';
 import { Product, ProductCustomOptionGroup } from '../../types';
 
@@ -39,11 +42,13 @@ export const AdminProducts: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [editingProduct, setEditingProduct] = useState<
-    (Omit<Partial<Product>, 'deliveryCharge' | 'originalPrice'> & {
+    (Omit<Partial<Product>, 'deliveryCharge' | 'originalPrice' | 'video'> & {
       deliveryCharge?: number | null;
       originalPrice?: number | null;
+      video?: string | null;
     }) | null
   >(null);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [originalPriceInput, setOriginalPriceInput] = useState<string>('');
   const [deliveryChargeInput, setDeliveryChargeInput] = useState<string>('');
   const [featuresInput, setFeaturesInput] = useState<string>('');
@@ -70,7 +75,14 @@ export const AdminProducts: React.FC = () => {
   );
 
   const openEditModal = (product: Product) => {
-    setEditingProduct({ ...product });
+    const galleryImages = getProductGalleryImages(product);
+    setEditingProduct({
+      ...product,
+      images: galleryImages,
+      image: galleryImages[0] || product.image,
+      video: product.video || null
+    });
+    setIsUploadingMedia(false);
     setOriginalPriceInput(
       typeof product.originalPrice === 'number' &&
         Number.isFinite(product.originalPrice) &&
@@ -102,9 +114,12 @@ export const AdminProducts: React.FC = () => {
       category: 'Electronics',
       stock: 50,
       image: PRODUCT_IMAGE_PRESETS[0].key,
+      images: [PRODUCT_IMAGE_PRESETS[0].key],
+      video: null,
       isAvailable: true,
       features: ['Premium Quality', 'Home Delivery Available', 'Verified Warranty']
     });
+    setIsUploadingMedia(false);
     setOriginalPriceInput('35');
     setDeliveryChargeInput('');
     setFeaturesInput('Premium Quality\nHome Delivery Available\nVerified Warranty');
@@ -143,8 +158,23 @@ export const AdminProducts: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProduct) return;
+    if (isUploadingMedia) {
+      addToast('Please wait for photos or video upload to finish.', 'info');
+      return;
+    }
     if (!editingProduct.title || !editingProduct.price) {
       addToast('Title and price are required', 'error');
+      return;
+    }
+
+    const cleanImages = Array.isArray(editingProduct.images)
+      ? editingProduct.images.filter((url) => typeof url === 'string' && url.trim().length > 0)
+      : editingProduct.image
+        ? [editingProduct.image]
+        : [];
+
+    if (cleanImages.length === 0) {
+      addToast('Please upload or select at least 1 product photo.', 'error');
       return;
     }
 
@@ -182,11 +212,14 @@ export const AdminProducts: React.FC = () => {
 
     await saveProduct({
       ...editingProduct,
+      image: cleanImages[0],
+      images: cleanImages,
+      video: editingProduct.video ? editingProduct.video : null,
       features: parsedFeatures,
       customOptions: parsedCustomOptions,
       originalPrice: originalPriceVal,
       deliveryCharge: deliveryValue
-    });
+    } as Partial<Product>);
     setEditingProduct(null);
   };
 
@@ -310,6 +343,7 @@ export const AdminProducts: React.FC = () => {
                   <img
                     src={resolveProductImage(product.image)}
                     alt={product.title}
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                   <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-950/90 text-amber-400 border border-amber-500/30">
@@ -324,6 +358,22 @@ export const AdminProducts: React.FC = () => {
                   >
                     {product.isAvailable === false ? 'Hidden' : 'Active'}
                   </span>
+                  {(getProductGalleryImages(product).length > 1 || product.video) && (
+                    <span className="absolute bottom-2 left-2 text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-950/85 text-slate-200 flex items-center gap-1.5 tabular-nums">
+                      {getProductGalleryImages(product).length > 1 && (
+                        <span className="flex items-center gap-1">
+                          <Images className="w-3 h-3 text-amber-400" />
+                          <span>{getProductGalleryImages(product).length}</span>
+                        </span>
+                      )}
+                      {product.video && (
+                        <span className="flex items-center gap-1 text-sky-300">
+                          <Video className="w-3 h-3" />
+                          <span>Video</span>
+                        </span>
+                      )}
+                    </span>
+                  )}
                   <span className="absolute bottom-2 right-2 text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900/90 text-slate-300">
                     Stock: {product.stock}
                   </span>
@@ -555,41 +605,30 @@ export const AdminProducts: React.FC = () => {
                 </div>
               </div>
 
-              {/* Image URL & Preset Selector */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-400 block">
-                  Product Image URL or Studio Preset
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editingProduct.image || ''}
-                  onChange={(e) => setEditingProduct({ ...editingProduct, image: e.target.value })}
-                  placeholder="/src/assets/images/..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
-                />
-                <div className="flex gap-1.5 overflow-x-auto pt-1">
-                  {PRODUCT_IMAGE_PRESETS.map((preset) => (
-                    <button
-                      key={preset.key}
-                      type="button"
-                      onClick={() => setEditingProduct({ ...editingProduct, image: preset.key })}
-                      className={`shrink-0 rounded-lg border p-1 flex items-center space-x-1.5 text-[10px] transition-colors ${
-                        editingProduct.image === preset.key
-                          ? 'bg-amber-500/15 border-amber-500 text-amber-300'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      <img
-                        src={preset.preview}
-                        alt={preset.label}
-                        className="w-6 h-6 rounded object-cover"
-                      />
-                      <span>{preset.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {/* Daraz-style Multi-Photo & Video Phone Uploader */}
+              <ProductMediaUploader
+                images={
+                  Array.isArray(editingProduct.images)
+                    ? editingProduct.images
+                    : editingProduct.image
+                      ? [editingProduct.image]
+                      : []
+                }
+                video={editingProduct.video ?? null}
+                onChange={({ images: nextImgs, video: nextVid }) =>
+                  setEditingProduct((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          images: nextImgs,
+                          image: nextImgs[0] || '',
+                          video: nextVid
+                        }
+                      : prev
+                  )
+                }
+                onUploadingChange={setIsUploadingMedia}
+              />
 
               {/* Custom Options / Variants Builder */}
               <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2.5">
@@ -677,15 +716,16 @@ export const AdminProducts: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setEditingProduct(null)}
-                  className="flex-1 py-2 rounded-xl bg-slate-800 text-slate-300 font-bold"
+                  className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shadow-md shadow-amber-500/20"
+                  disabled={isUploadingMedia}
+                  className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-black shadow-md shadow-amber-500/20"
                 >
-                  Save &amp; Sync to Store
+                  {isUploadingMedia ? 'Uploading Media...' : 'Save & Sync to Store'}
                 </button>
               </div>
             </form>

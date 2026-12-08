@@ -69,6 +69,8 @@ export interface Product {
   dailyRewardAmount?: number; // Legacy optional field
   durationDays?: number; // Legacy optional field
   image: string;
+  images?: string[];
+  video?: string;
   category: string;
   stock: number;
   isAvailable: boolean;

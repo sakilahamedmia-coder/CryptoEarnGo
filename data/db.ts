@@ -31,6 +31,7 @@ import {
   ProductComment
 } from '../src/types.js';
 import { resolveAbsoluteApkUrl, normalizeReferralCodeInput } from '../src/utils/publicUrl.js';
+import { resolveVideoThumbnailUrl } from '../src/utils/videoUrl.js';
 
 const ALLOWED_PAYMENT_BADGES: PaymentMethodBadge[] = [
   'bkash',
@@ -82,7 +83,7 @@ const DEFAULT_PRODUCT_IMAGE = '/src/assets/images/ecommerce_smartwatch_pro_17963
 function sanitizeProductImageUrl(raw: unknown): string {
   const input = String(raw ?? '').trim();
   if (!input) return DEFAULT_PRODUCT_IMAGE;
-  if (input.startsWith('/src/assets/') || input.startsWith('/assets/')) {
+  if (input.startsWith('/src/assets/') || input.startsWith('/assets/') || input.startsWith('/uploads/')) {
     return input.slice(0, 500);
   }
   if (/^https?:\/\//i.test(input)) {
@@ -92,6 +93,57 @@ function sanitizeProductImageUrl(raw: unknown): string {
     return input;
   }
   return DEFAULT_PRODUCT_IMAGE;
+}
+
+function sanitizeOptionalProductImageUrl(raw: unknown): string | null {
+  const input = String(raw ?? '').trim();
+  if (!input) return null;
+  if (input.startsWith('/src/assets/') || input.startsWith('/assets/') || input.startsWith('/uploads/')) {
+    return input.slice(0, 500);
+  }
+  if (/^https?:\/\//i.test(input)) {
+    return input.slice(0, 1000);
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(input) && input.length <= 2_500_000) {
+    return input;
+  }
+  return null;
+}
+
+function sanitizeProductImagesList(rawImages: unknown, fallbackPrimary?: unknown): string[] | undefined {
+  const cleaned: string[] = [];
+  if (Array.isArray(rawImages)) {
+    for (const item of rawImages) {
+      const valid = sanitizeOptionalProductImageUrl(item);
+      if (valid && !cleaned.includes(valid)) {
+        cleaned.push(valid);
+        if (cleaned.length >= 8) break;
+      }
+    }
+  }
+  const primaryValid = sanitizeOptionalProductImageUrl(fallbackPrimary);
+  if (cleaned.length === 0 && primaryValid) {
+    cleaned.push(primaryValid);
+  } else if (primaryValid && !cleaned.includes(primaryValid)) {
+    cleaned.unshift(primaryValid);
+    if (cleaned.length > 8) cleaned.length = 8;
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function sanitizeProductVideoUrl(raw: unknown): string | undefined {
+  const input = String(raw ?? '').trim();
+  if (!input) return undefined;
+  if (input.startsWith('/uploads/') || input.startsWith('/assets/')) {
+    return input.slice(0, 500);
+  }
+  if (/^https?:\/\//i.test(input)) {
+    return input.slice(0, 1000);
+  }
+  if (/^data:video\/(mp4|webm|quicktime|ogg);base64,/i.test(input) && input.length <= 8_000_000) {
+    return input;
+  }
+  return undefined;
 }
 
 const SEED_DB_DIR = path.resolve(process.cwd(), 'data');
@@ -125,6 +177,7 @@ function resolveDatabasePaths() {
     dbDir: runtimeDir,
     dbFile: path.join(runtimeDir, 'database.json'),
     dbTmpFile: path.join(runtimeDir, 'database.json.tmp'),
+    uploadsDir: path.join(runtimeDir, 'uploads'),
     usingTmpFallback: !seedDirWritable
   };
 }
@@ -133,6 +186,8 @@ const RESOLVED_DB_PATHS = resolveDatabasePaths();
 const DB_DIR = RESOLVED_DB_PATHS.dbDir;
 const DB_FILE = RESOLVED_DB_PATHS.dbFile;
 const DB_TMP_FILE = RESOLVED_DB_PATHS.dbTmpFile;
+export const UPLOADS_DIR = RESOLVED_DB_PATHS.uploadsDir;
+export const IS_SERVERLESS_MEDIA_ENV = IS_SERVERLESS_RUNTIME;
 const DEFAULT_ADMIN_PASSWORD = '55664411Aa';
 export const VOLUME_VBADGE_THRESHOLD = 200;
 
@@ -708,6 +763,7 @@ class DatabaseManager {
   private userByEmailMap: Map<string, User> = new Map();
   private userByRefCodeMap: Map<string, User> = new Map();
   private referralsByReferrerMap: Map<string, Map<string, ReferralRecord>> = new Map();
+  private recentOrderRequestMap: Map<string, { orderId: string; txId: string; createdAtMs: number }> = new Map();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private writeInFlight = false;
   private writePending = false;
@@ -2807,13 +2863,18 @@ class DatabaseManager {
       ? product.features.map((f) => String(f || '').trim()).filter(Boolean).slice(0, 12)
       : undefined;
     const cleanOptions = this.sanitizeCustomOptions(product.customOptions);
+    const cleanImages = sanitizeProductImagesList(product.images, product.image);
+    const primaryImage = cleanImages?.[0] || sanitizeProductImageUrl(product.image);
+    const cleanVideo = sanitizeProductVideoUrl(product.video);
 
     const newProduct: Product = {
       ...product,
       title: String(product.title || 'Untitled Product').trim().slice(0, 140),
       description: String(product.description || '').trim().slice(0, 1200),
       category: String(product.category || 'General').trim().slice(0, 60),
-      image: sanitizeProductImageUrl(product.image),
+      image: primaryImage,
+      ...(cleanImages && cleanImages.length > 0 ? { images: cleanImages } : {}),
+      ...(cleanVideo ? { video: cleanVideo } : {}),
       stock: Math.max(0, Math.floor(Number(product.stock) || 0)),
       isAvailable: product.isAvailable !== undefined ? Boolean(product.isAvailable) : true,
       price,
@@ -2870,6 +2931,8 @@ class DatabaseManager {
       description: String(input?.description || '').trim() || `${title} — Listed by verified seller ${seller.name}.`,
       category: String(input?.category || 'General').trim() || 'General',
       image: sanitizeProductImageUrl(input?.image),
+      ...(Array.isArray(input?.images) ? { images: input.images } : {}),
+      ...(typeof input?.video === 'string' && input.video.trim() ? { video: input.video } : {}),
       stock: Math.max(0, Math.floor(Number(input?.stock ?? 10) || 0)),
       isAvailable: input?.isAvailable !== undefined ? Boolean(input.isAvailable) : true,
       price,
@@ -2933,7 +2996,41 @@ class DatabaseManager {
     if (cleanUpdates.title !== undefined) cleanUpdates.title = String(cleanUpdates.title).trim().slice(0, 140);
     if (cleanUpdates.description !== undefined) cleanUpdates.description = String(cleanUpdates.description).trim().slice(0, 1200);
     if (cleanUpdates.category !== undefined) cleanUpdates.category = String(cleanUpdates.category).trim().slice(0, 60);
-    if (cleanUpdates.image !== undefined) cleanUpdates.image = sanitizeProductImageUrl(cleanUpdates.image);
+    if (updates.images !== undefined) {
+      if (Array.isArray(updates.images)) {
+        const cleanedList = updates.images
+          .map((item) => sanitizeOptionalProductImageUrl(item))
+          .filter((v): v is string => Boolean(v));
+        const deduped = Array.from(new Set(cleanedList)).slice(0, 8);
+        if (deduped.length > 0) {
+          cleanUpdates.images = deduped;
+          cleanUpdates.image = deduped[0];
+        } else {
+          delete cleanUpdates.images;
+          delete product.images;
+        }
+      } else {
+        delete cleanUpdates.images;
+        delete product.images;
+      }
+    } else if (cleanUpdates.image !== undefined) {
+      cleanUpdates.image = sanitizeProductImageUrl(cleanUpdates.image);
+    }
+    if (cleanUpdates.image !== undefined && !Array.isArray(updates.images)) {
+      cleanUpdates.image = sanitizeProductImageUrl(cleanUpdates.image);
+    }
+    if (updates.video === null || updates.video === '') {
+      delete cleanUpdates.video;
+      delete product.video;
+    } else if (updates.video !== undefined) {
+      const sanitizedVid = sanitizeProductVideoUrl(updates.video);
+      if (sanitizedVid) {
+        cleanUpdates.video = sanitizedVid;
+      } else {
+        delete cleanUpdates.video;
+        delete product.video;
+      }
+    }
     if (cleanUpdates.price !== undefined) cleanUpdates.price = Math.max(0.1, Number(Number(cleanUpdates.price).toFixed(2)) || product.price);
     const nextPrice = cleanUpdates.price ?? product.price;
     if (updates.originalPrice === null || updates.originalPrice === ('' as any)) {
@@ -3101,11 +3198,34 @@ class DatabaseManager {
       shippingInfo?: OrderShippingInfo;
       quantity?: number;
       selectedOptions?: Record<string, string>;
+      clientRequestId?: string;
     }
   ): { order: Order; updatedBalance: number; transaction: Transaction } {
     const user = this.getUserById(userId);
     if (!user) throw new Error('User not found');
     if (user.status !== 'active') throw new Error(`Account is ${user.status}. Purchases are disabled.`);
+
+    const cleanClientReqId =
+      typeof options?.clientRequestId === 'string' ? options.clientRequestId.trim().slice(0, 80) : '';
+    const dedupKey = cleanClientReqId ? `${user.id}:${cleanClientReqId}` : '';
+    if (dedupKey) {
+      const nowCutoff = Date.now() - 5 * 60 * 1000;
+      for (const [k, v] of this.recentOrderRequestMap.entries()) {
+        if (v.createdAtMs < nowCutoff) this.recentOrderRequestMap.delete(k);
+      }
+      const prev = this.recentOrderRequestMap.get(dedupKey);
+      if (prev) {
+        const existingOrder = this.data.orders.find((o) => o.id === prev.orderId);
+        const existingTx = this.data.transactions.find((t) => t.id === prev.txId);
+        if (existingOrder && existingTx) {
+          return {
+            order: this.attachOrderProductImage(existingOrder),
+            updatedBalance: user.balance,
+            transaction: existingTx
+          };
+        }
+      }
+    }
 
     const product = this.getProductById(productId);
     if (!product) throw new Error('Product not found');
@@ -3237,6 +3357,14 @@ class DatabaseManager {
       this.syncUserVolumeVBadge(user);
     }
     this.touchUserState(user);
+
+    if (dedupKey) {
+      this.recentOrderRequestMap.set(dedupKey, {
+        orderId: order.id,
+        txId: purchaseTx.id,
+        createdAtMs: Date.now()
+      });
+    }
 
     this.save();
     this.logAudit(
@@ -4521,16 +4649,16 @@ class DatabaseManager {
       throw new Error('Video banners payload must be an array.');
     }
     const cleanVideos: VideoBanner[] = videos.slice(0, 30).map((v: any, idx: number) => {
+      const videoUrl = String(v?.videoUrl || '').trim().slice(0, 1000);
       const thumbRaw = String(v?.thumbnail || '').trim();
-      const thumbnail =
-        thumbRaw.startsWith('data:image/')
-          ? thumbRaw.slice(0, 3_000_000)
-          : thumbRaw.slice(0, 1000) || '/assets/aistudio/1796299890357_ba019587.jpg';
+      const thumbnail = thumbRaw.startsWith('data:image/')
+        ? thumbRaw.slice(0, 3_000_000)
+        : resolveVideoThumbnailUrl(videoUrl, thumbRaw.slice(0, 1000));
       return {
         id: String(v?.id || `vid-${Date.now()}-${idx}`).trim().slice(0, 64),
         title: String(v?.title || 'Video Guide').trim().slice(0, 120) || 'Video Guide',
         description: String(v?.description || '').trim().slice(0, 300),
-        videoUrl: String(v?.videoUrl || '').trim().slice(0, 1000),
+        videoUrl,
         thumbnail,
         duration: String(v?.duration || '1:30').trim().slice(0, 20)
       };
@@ -4676,22 +4804,92 @@ class DatabaseManager {
     return token;
   }
 
-  public verifyAdminLogin(email: string, password: string, userId?: string): string | null {
-    const appUser = userId ? this.getUserById(userId) : undefined;
+  public verifyAdminLoginWithUser(
+    identifier: string,
+    password: string,
+    userId?: string
+  ): { token: string; user: User } | null {
+    const cleanIdentifier = String(identifier || '').trim();
+    const normalizedIdent = cleanIdentifier.toLowerCase();
+    const cleanPass = String(password || '');
+    if (!cleanPass) {
+      return null;
+    }
+
+    const isLegacyAdminIdent =
+      normalizedIdent === 'admin@cryptoearngo.com' || normalizedIdent === 'admin';
+
+    const findVerifiedByIdentifier = (ident: string): User | undefined => {
+      const clean = ident.trim();
+      const lower = clean.toLowerCase();
+      if (!clean) return undefined;
+      const byId = this.getUserById(clean);
+      if (byId && byId.isVerified && byId.status === 'active') return byId;
+      const byEmail = this.getUserByEmail(lower);
+      if (byEmail && byEmail.isVerified && byEmail.status === 'active') return byEmail;
+      const byNameMatches = this.data.users.filter(
+        (u) =>
+          Boolean(u.isVerified) &&
+          u.status === 'active' &&
+          u.name.trim().toLowerCase() === lower
+      );
+      if (byNameMatches.length === 1) return byNameMatches[0];
+      if (byNameMatches.length > 1) {
+        return (
+          byNameMatches.find(
+            (u) =>
+              cleanPass === this.data.adminPassword ||
+              (this.hasUserPassword(u.id) && this.verifyUserPassword(u.id, cleanPass))
+          ) || byNameMatches[0]
+        );
+      }
+      return undefined;
+    };
+
+    let appUser: User | undefined = userId ? this.getUserById(userId) : undefined;
+    if (!appUser && cleanIdentifier && !isLegacyAdminIdent) {
+      appUser = findVerifiedByIdentifier(cleanIdentifier);
+    }
+
     if (!appUser || !appUser.isVerified || appUser.status !== 'active') {
       throw new Error('Only verified accounts can access the Admin Panel.');
     }
-    const normalizedEmail = (email || '').trim().toLowerCase();
-    const isValidEmail = normalizedEmail === 'admin@cryptoearngo.com' || normalizedEmail === 'admin';
-    if (!isValidEmail || password !== this.data.adminPassword) {
+
+    if (!isLegacyAdminIdent && cleanIdentifier) {
+      const matchesCurrent =
+        appUser.name.trim().toLowerCase() === normalizedIdent ||
+        appUser.email.trim().toLowerCase() === normalizedIdent ||
+        appUser.id.trim().toLowerCase() === normalizedIdent;
+      if (!matchesCurrent) {
+        const target = findVerifiedByIdentifier(cleanIdentifier);
+        if (!target) {
+          return null;
+        }
+        appUser = target;
+      }
+    }
+
+    const matchesAdminPass = cleanPass === this.data.adminPassword;
+    const matchesUserPass =
+      !isLegacyAdminIdent &&
+      this.hasUserPassword(appUser.id) &&
+      this.verifyUserPassword(appUser.id, cleanPass);
+
+    if (!matchesAdminPass && !matchesUserPass) {
       return null;
     }
+
     const token = this.issueAdminTokenForUser(appUser.id);
     this.logAudit(
       'ADMIN_LOGIN',
-      `Administrator authenticated via verified account (${appUser.id}) and started a secure session`
+      `Administrator ${appUser.name} (${appUser.id}) authenticated and started a secure session`
     );
-    return token;
+    return { token, user: appUser };
+  }
+
+  public verifyAdminLogin(email: string, password: string, userId?: string): string | null {
+    const result = this.verifyAdminLoginWithUser(email, password, userId);
+    return result ? result.token : null;
   }
 
   public verifyAdminToken(token: string): boolean {

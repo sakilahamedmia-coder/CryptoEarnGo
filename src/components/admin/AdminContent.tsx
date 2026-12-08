@@ -19,6 +19,13 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { Banner, VideoBanner, CompanyLicenseDocument, CompanyProfileInfo } from '../../types';
+import {
+  DEFAULT_VIDEO_THUMBNAIL,
+  getYouTubeEmbedUrl,
+  getYouTubeThumbnailUrl,
+  isYouTubeUrl,
+  resolveVideoThumbnailUrl
+} from '../../utils/videoUrl';
 
 function compressImageToDataUrl(file: File, maxDim = 1280): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -295,16 +302,27 @@ export const AdminContent: React.FC = () => {
     e.preventDefault();
     if (!editingVideo || isSavingVideo) return;
 
+    const cleanVideoUrl = String(editingVideo.videoUrl || '').trim();
+    const resolvedThumbnail = resolveVideoThumbnailUrl(cleanVideoUrl, editingVideo.thumbnail);
+
     let updatedList: VideoBanner[];
     if (editingVideo.id) {
-      updatedList = videoBanners.map(v => (v.id === editingVideo.id ? (editingVideo as VideoBanner) : v));
+      updatedList = videoBanners.map((v) =>
+        v.id === editingVideo.id
+          ? {
+              ...(editingVideo as VideoBanner),
+              videoUrl: cleanVideoUrl,
+              thumbnail: resolvedThumbnail
+            }
+          : v
+      );
     } else {
       const newVideo: VideoBanner = {
         id: `vid-${Date.now()}`,
         title: editingVideo.title || 'How to Earn USDT on BEP-20',
         description: editingVideo.description || 'Quick visual tutorial.',
-        videoUrl: editingVideo.videoUrl || 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-        thumbnail: editingVideo.thumbnail || '/assets/aistudio/1796299890357_ba019587.jpg',
+        videoUrl: cleanVideoUrl || 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+        thumbnail: resolvedThumbnail,
         duration: editingVideo.duration || '2:00'
       };
       updatedList = [...videoBanners, newVideo];
@@ -699,12 +717,13 @@ export const AdminContent: React.FC = () => {
             </p>
           </div>
           <button
+            type="button"
             onClick={() =>
               setEditingVideo({
                 title: '',
                 description: '',
-                videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-                thumbnail: '/assets/aistudio/1796299890357_ba019587.jpg',
+                videoUrl: '',
+                thumbnail: '',
                 duration: '1:30'
               })
             }
@@ -716,20 +735,44 @@ export const AdminContent: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {videoBanners.map((vid) => (
+          {videoBanners.map((vid) => {
+            const cardThumb = resolveVideoThumbnailUrl(vid.videoUrl, vid.thumbnail);
+            const isYt = isYouTubeUrl(vid.videoUrl);
+            return (
             <div
               key={vid.id}
               className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden p-3 flex space-x-3 items-center justify-between"
             >
               <div className="flex items-center space-x-3 min-w-0">
                 <div className="relative w-24 h-16 rounded-lg overflow-hidden bg-slate-900 shrink-0">
-                  <img src={vid.thumbnail} alt={vid.title} className="w-full h-full object-cover" />
+                  <img
+                    src={cardThumb}
+                    alt={vid.title}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const ytThumb = getYouTubeThumbnailUrl(vid.videoUrl);
+                      const target = e.currentTarget;
+                      if (ytThumb && target.src !== ytThumb) {
+                        target.src = ytThumb;
+                      } else if (!target.src.endsWith(DEFAULT_VIDEO_THUMBNAIL)) {
+                        target.src = DEFAULT_VIDEO_THUMBNAIL;
+                      }
+                    }}
+                    className="w-full h-full object-cover"
+                  />
                   <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
                     <Play className="w-4 h-4 text-white fill-white" />
                   </div>
                 </div>
                 <div className="min-w-0">
-                  <h4 className="text-xs font-bold text-white truncate">{vid.title}</h4>
+                  <div className="flex items-center space-x-1.5">
+                    <h4 className="text-xs font-bold text-white truncate">{vid.title}</h4>
+                    {isYt && (
+                      <span className="text-[9px] font-extrabold bg-rose-600/90 text-white px-1.5 py-0.5 rounded uppercase shrink-0">
+                        YouTube
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-slate-400 line-clamp-1 mt-0.5">{vid.description}</p>
                   <span className="text-[10px] text-amber-400 font-mono mt-1 inline-block">
                     {vid.duration}
@@ -755,7 +798,8 @@ export const AdminContent: React.FC = () => {
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -925,14 +969,38 @@ export const AdminContent: React.FC = () => {
                 </div>
                 <div className="grid grid-cols-3 gap-2.5">
                   <div className="col-span-2">
-                    <label className="text-[11px] font-bold text-slate-400 block mb-1">Direct MP4 Video URL</label>
+                    <label className="text-[11px] font-bold text-slate-400 block mb-1">
+                      YouTube Link or Direct MP4 URL
+                    </label>
                     <input
                       type="text"
                       required
                       value={editingVideo.videoUrl || ''}
-                      onChange={(e) => setEditingVideo({ ...editingVideo, videoUrl: e.target.value })}
+                      placeholder="https://www.youtube.com/watch?v=... or MP4 URL"
+                      onChange={(e) => {
+                        const nextUrl = e.target.value;
+                        const autoThumb = getYouTubeThumbnailUrl(nextUrl);
+                        setEditingVideo((prev) => {
+                          if (!prev) return prev;
+                          const prevThumb = String(prev.thumbnail || '').trim();
+                          const isAutoOrEmpty =
+                            !prevThumb ||
+                            prevThumb === DEFAULT_VIDEO_THUMBNAIL ||
+                            /^https:\/\/img\.youtube\.com\/vi\/[a-zA-Z0-9_-]{11}\//i.test(prevThumb);
+                          return {
+                            ...prev,
+                            videoUrl: nextUrl,
+                            ...(autoThumb && isAutoOrEmpty ? { thumbnail: autoThumb } : {})
+                          };
+                        });
+                      }}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
                     />
+                    {isYouTubeUrl(editingVideo.videoUrl) && (
+                      <p className="text-[10px] text-emerald-400 font-semibold mt-1">
+                        YouTube link detected — thumbnail &amp; home player will auto-sync.
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="text-[11px] font-bold text-slate-400 block mb-1">Duration</label>
@@ -947,7 +1015,7 @@ export const AdminContent: React.FC = () => {
                 </div>
                 <div className="space-y-2">
                   <label className="text-[11px] font-bold text-slate-400 block">
-                    Thumbnail Image (Upload from Device or Paste URL)
+                    Thumbnail Image (Optional for YouTube · Upload or Paste URL)
                   </label>
                   <input
                     ref={videoThumbFileRef}
@@ -969,21 +1037,46 @@ export const AdminContent: React.FC = () => {
                   </button>
                   <input
                     type="text"
-                    required
+                    required={!isYouTubeUrl(editingVideo.videoUrl)}
                     value={editingVideo.thumbnail || ''}
+                    placeholder={
+                      getYouTubeThumbnailUrl(editingVideo.videoUrl) ||
+                      'Auto-filled for YouTube or paste image URL...'
+                    }
                     onChange={(e) => setEditingVideo({ ...editingVideo, thumbnail: e.target.value })}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono"
                   />
                 </div>
-                {editingVideo.thumbnail && (
-                  <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
-                    <img
-                      src={editingVideo.thumbnail}
-                      alt="Thumbnail preview"
-                      className="w-full h-28 object-cover"
-                    />
-                  </div>
-                )}
+                {(() => {
+                  const ytPreview = getYouTubeEmbedUrl(editingVideo.videoUrl, false);
+                  const previewThumb = resolveVideoThumbnailUrl(editingVideo.videoUrl, editingVideo.thumbnail);
+                  if (ytPreview) {
+                    return (
+                      <div className="rounded-xl overflow-hidden border border-slate-800 bg-black aspect-video">
+                        <iframe
+                          src={ytPreview}
+                          title={editingVideo.title || 'YouTube Preview'}
+                          className="w-full h-full border-0"
+                          allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                        />
+                      </div>
+                    );
+                  }
+                  if (editingVideo.thumbnail || previewThumb) {
+                    return (
+                      <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+                        <img
+                          src={previewThumb}
+                          alt="Thumbnail preview"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-28 object-cover"
+                        />
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
                 <div className="flex space-x-2 pt-2">
                   <button
                     type="button"

@@ -411,6 +411,23 @@ export async function syncProductToFirestore(product: Product): Promise<void> {
   if (product.image && String(product.image).length <= 800000) {
     payload.image = String(product.image);
   }
+  if (Array.isArray(product.images) && product.images.length > 0) {
+    const safeImages: string[] = [];
+    let totalBytes = product.image ? String(product.image).length : 0;
+    for (const img of product.images.slice(0, 8)) {
+      const s = String(img || '').trim();
+      if (!s || s.length > 800000) continue;
+      if (totalBytes + s.length > 750000 && s.startsWith('data:')) continue;
+      safeImages.push(s);
+      totalBytes += s.length;
+    }
+    if (safeImages.length > 0) {
+      payload.images = safeImages;
+    }
+  }
+  if (typeof product.video === 'string' && product.video.trim() && product.video.trim().length <= 2000) {
+    payload.video = product.video.trim();
+  }
   if (typeof product.originalPrice === 'number' && Number.isFinite(product.originalPrice) && product.originalPrice >= 0) {
     payload.originalPrice = Number(product.originalPrice);
   }
@@ -720,7 +737,7 @@ export async function syncOrderToFirestore(order: Order, targetUid?: string): Pr
       if (typeof order.deliveryCharge === 'number') payload.deliveryCharge = Math.max(0, order.deliveryCharge);
       if (typeof order.dueOnDelivery === 'number') payload.dueOnDelivery = Math.max(0, order.dueOnDelivery);
       await setDoc(docRef, payload);
-    } else if (isAdminUser && existingSnap.data()?.status === 'processing') {
+    } else if (isAdminUser && (existingSnap.data()?.status === 'processing' || order.status === 'cancelled')) {
       await updateDoc(docRef, {
         status: order.status,
         updatedAt: serverTimestamp()
@@ -850,6 +867,10 @@ export function subscribeFirestorePublicSync(handlers: {
               description: data.description || '',
               category: data.category || 'General',
               image: data.image || '/src/assets/images/ecommerce_smartwatch_pro_1796305014620.jpg',
+              ...(Array.isArray(data.images) && data.images.length > 0
+                ? { images: data.images.filter((x: unknown) => typeof x === 'string' && x.trim().length > 0).slice(0, 8) }
+                : {}),
+              ...(typeof data.video === 'string' && data.video.trim() ? { video: data.video.trim() } : {}),
               price: Number(data.price || 0),
               ...(typeof data.originalPrice === 'number' ? { originalPrice: data.originalPrice } : {}),
               ...(typeof data.deliveryCharge === 'number' ? { deliveryCharge: data.deliveryCharge } : {}),
@@ -970,7 +991,7 @@ export function subscribeFirestoreAdminQueue(
   const unsubscribers: Array<() => void> = [];
 
   if (handlers.onDeposits) {
-    const qDeps = query(collection(firestoreDb, 'deposits'), limit(100));
+    const qDeps = query(collection(firestoreDb, 'deposits'), orderBy('createdAt', 'desc'), limit(250));
     unsubscribers.push(
       onSnapshot(
         qDeps,
@@ -1005,7 +1026,7 @@ export function subscribeFirestoreAdminQueue(
   }
 
   if (handlers.onWithdrawals) {
-    const qWths = query(collection(firestoreDb, 'withdrawals'), limit(100));
+    const qWths = query(collection(firestoreDb, 'withdrawals'), orderBy('createdAt', 'desc'), limit(250));
     unsubscribers.push(
       onSnapshot(
         qWths,
@@ -1073,7 +1094,7 @@ export function subscribeFirestoreAdminQueue(
   }
 
   if (handlers.onOrders) {
-    const qOrders = query(collection(firestoreDb, 'user_orders'), limit(150));
+    const qOrders = query(collection(firestoreDb, 'user_orders'), orderBy('createdAt', 'desc'), limit(250));
     unsubscribers.push(
       onSnapshot(
         qOrders,
@@ -1108,7 +1129,7 @@ export function subscribeFirestoreAdminQueue(
   }
 
   if (handlers.onTransactions) {
-    const qTxs = query(collection(firestoreDb, 'transactions'), limit(200));
+    const qTxs = query(collection(firestoreDb, 'transactions'), orderBy('createdAt', 'desc'), limit(250));
     unsubscribers.push(
       onSnapshot(
         qTxs,

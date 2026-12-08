@@ -126,6 +126,18 @@
           "type": "string",
           "maxLength": 800000
         },
+        "images": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 800000
+          }
+        },
+        "video": {
+          "type": "string",
+          "maxLength": 2000
+        },
         "price": {
           "type": "number"
         },

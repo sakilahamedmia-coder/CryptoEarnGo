@@ -42,6 +42,7 @@ import {
   loadStoredLanguage,
   persistLanguage
 } from '../utils/i18n';
+import { compressProductImageFile, blobToDataUrl } from '../utils/mediaUpload';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -635,6 +636,7 @@ interface AppContextType {
       shippingInfo: OrderShippingInfo;
       quantity?: number;
       selectedOptions?: Record<string, string>;
+      clientRequestId?: string;
     }
   ) => Promise<{ success: boolean; error?: string }>;
   fetchProductComments: (productId?: string) => Promise<void>;
@@ -704,6 +706,10 @@ interface AppContextType {
       originalPrice?: number | null;
     }
   ) => Promise<void>;
+  uploadAdminMedia: (
+    file: File,
+    onProgress?: (pct: number) => void
+  ) => Promise<{ success: boolean; url?: string; kind?: 'image' | 'video'; error?: string }>;
   deleteProduct: (id: string) => Promise<void>;
   updateSettings: (settings: Partial<SystemSettings>) => Promise<boolean>;
   addDepositMarket: (market: Partial<DepositNetworkConfig>) => Promise<boolean>;
@@ -1391,6 +1397,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               // Preserve lifetime session offline or across cold serverless restarts; never auto-logout
               applyUserStateUpdate(snapshot);
             }
+          } else if (isAdminPath) {
+            setActiveMobileTab('profile');
+            setIsProfileAdminOpen(true);
           }
         } catch (e) {
           console.error('Could not load persisted user:', e);
@@ -1437,10 +1446,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [isAuthChecking, isAdmin, adminToken, currentUser?.id, currentUser?.isVerified, isProfileAdminOpen]);
 
-  // Auto-lock Admin Panel if user logs out or loses verified status
+  // Auto-lock Admin Panel if user logs out while active or loses verified status
   useEffect(() => {
     if (isAuthChecking) return;
-    if (!currentUser || !currentUser.isVerified) {
+    if ((currentUser && !currentUser.isVerified) || (!currentUser && isAdmin)) {
       persistAdminSession(null);
       setIsProfileAdminOpen(false);
       setIsAdmin(false);
@@ -1455,15 +1464,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAuditLogs([]);
       setAdminNotificationLogs([]);
     }
-  }, [isAuthChecking, currentUser?.id, currentUser?.isVerified]);
+  }, [isAuthChecking, isAdmin, currentUser?.id, currentUser?.isVerified]);
 
   const openProfileAdminPanel = useCallback(() => {
-    if (!currentUser) {
-      setIsAuthModalOpen(true);
-      addToast('Sign in with a verified account to access the Admin Panel.', 'warning');
-      return;
-    }
-    if (!currentUser.isVerified) {
+    if (currentUser && !currentUser.isVerified) {
       addToast('Only verified accounts can access the Admin Panel from Profile.', 'error');
       return;
     }
@@ -1781,13 +1785,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin && withdrawal?.id) {
-            setAllWithdrawals(prev => mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true));
+            setAllWithdrawals(prev => {
+              const next = mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true);
+              const pendingWths = next.filter(w => w.status === 'pending');
+              setAdminStats(stats =>
+                stats
+                  ? {
+                      ...stats,
+                      pendingWithdrawalsCount: pendingWths.length,
+                      pendingWithdrawalsAmount: Number(
+                        pendingWths.reduce((sum, w) => sum + Number(w.amount || 0), 0).toFixed(2)
+                      )
+                    }
+                  : stats
+              );
+              return next;
+            });
             if (wthTxs.length > 0) {
               setAllTransactions(prev => mergeTransactionsList(prev, wthTxs, true));
             }
             if (user?.id) {
               setAllUsers(prev => mergeUsersList(prev, [user], true));
             }
+            notify(
+              `Withdrawal #${withdrawal.id} ${withdrawal.status === 'approved' ? 'approved' : 'rejected'} (${withdrawal.userName || withdrawal.userId})`,
+              withdrawal.status === 'approved' ? 'success' : 'info'
+            );
             fetchAdminDataRef.current();
           }
           fetchPublicFeedRef.current();
@@ -1848,6 +1871,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           break;
         }
         case 'settings_updated': {
+          if (payload) {
+            settingsOverrideRef.current = {
+              item: payload,
+              expiresAt: Date.now() + 5 * 60 * 1000
+            };
+          }
           setSettings((prev) => {
             if (
               payload?.forceUpdate &&
@@ -1862,8 +1891,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           break;
         }
         case 'content_updated': {
-          if (payload.banners) setBanners(payload.banners);
-          if (payload.videoBanners) setVideoBanners(payload.videoBanners);
+          if (payload?.banners) {
+            bannerOverrideRef.current = {
+              items: payload.banners,
+              expiresAt: Date.now() + 5 * 60 * 1000
+            };
+            setBanners(payload.banners);
+          }
+          if (payload?.videoBanners) {
+            videoOverrideRef.current = {
+              items: payload.videoBanners,
+              expiresAt: Date.now() + 5 * 60 * 1000
+            };
+            setVideoBanners(payload.videoBanners);
+          }
           notify('Home banners updated in real time.', 'info');
           break;
         }
@@ -2984,30 +3025,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addToast('Logged out successfully', 'info');
   };
 
-  const adminLogin = async (password: string, email: string = 'admin@cryptoearngo.com'): Promise<boolean> => {
-    if (!currentUser || !currentUser.isVerified) {
+  const adminLogin = async (password: string, email: string = ''): Promise<boolean> => {
+    if (currentUser && !currentUser.isVerified) {
       addToast('Only verified accounts can access the Admin Panel.', 'error');
+      return false;
+    }
+    const identifier = String(email || currentUser?.name || currentUser?.email || '').trim();
+    if (!identifier || !password) {
+      addToast('Please enter your verified username/email and password.', 'error');
       return false;
     }
     try {
       const res = await apiFetch('/api/auth/admin-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, userId: currentUser.id })
+        body: JSON.stringify({
+          email: identifier,
+          username: identifier,
+          password,
+          ...(currentUser?.id ? { userId: currentUser.id } : {})
+        })
       });
       const data = await parseJsonSafe(res);
       if (!res.ok || !data.token) {
-        addToast(data.error || 'Incorrect admin password or email!', 'error');
+        addToast(data.error || 'Incorrect verified username or password!', 'error');
         return false;
+      }
+      const resolvedUser: User | null = data.user || currentUser;
+      if (!resolvedUser || !resolvedUser.isVerified) {
+        addToast('Only verified accounts can access the Admin Panel.', 'error');
+        return false;
+      }
+      if (data.user) {
+        applyUserStateUpdate(data.user, data.userSessionToken);
+        await fetchUserData(data.user.id);
       }
       persistAdminSession({
         token: data.token,
-        userId: currentUser.id,
+        userId: resolvedUser.id,
         isOpen: isProfileAdminOpen
       });
       setAdminToken(data.token);
       setIsAdmin(true);
-      await fetchAdminData(data.token, currentUser.id);
+      await fetchAdminData(data.token, resolvedUser.id);
       addToast('Admin authentication successful!', 'success');
       return true;
     } catch (err: any) {
@@ -3099,6 +3159,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       shippingInfo: OrderShippingInfo;
       quantity?: number;
       selectedOptions?: Record<string, string>;
+      clientRequestId?: string;
     }
   ) => {
     if (!currentUser) {
@@ -3115,7 +3176,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           paymentMode: options.paymentMode,
           shippingInfo: options.shippingInfo,
           quantity: options.quantity ?? 1,
-          selectedOptions: options.selectedOptions
+          selectedOptions: options.selectedOptions,
+          ...(options.clientRequestId ? { clientRequestId: options.clientRequestId } : {})
         })
       });
       const data = await res.json();
@@ -4321,6 +4383,108 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const uploadAdminMedia = async (
+    file: File,
+    onProgress?: (pct: number) => void
+  ): Promise<{ success: boolean; url?: string; kind?: 'image' | 'video'; error?: string }> => {
+    try {
+      const lowerName = (file.name || '').toLowerCase();
+      const isImage =
+        file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(lowerName);
+      const isVideo =
+        file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(lowerName);
+
+      if (!isImage && !isVideo) {
+        return {
+          success: false,
+          error: 'Please select JPG, PNG, WebP images or MP4, WebM, MOV video files.'
+        };
+      }
+
+      if (isVideo && file.size > 30 * 1024 * 1024) {
+        return { success: false, error: 'Video size must be 30 MB or less.' };
+      }
+
+      let uploadBlob: Blob = file;
+      let uploadMime = file.type || (isImage ? 'image/jpeg' : 'video/mp4');
+      let uploadName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_') || (isImage ? 'photo.jpg' : 'video.mp4');
+
+      if (isImage) {
+        const compressed = await compressProductImageFile(file);
+        uploadBlob = compressed.blob;
+        uploadMime = compressed.mimeType;
+        uploadName = compressed.fileName;
+      }
+
+      if (isUsingLocalNativeBackend()) {
+        if (isImage || uploadBlob.size <= 3_500_000) {
+          onProgress?.(60);
+          const dataUrl = await blobToDataUrl(uploadBlob);
+          onProgress?.(100);
+          return { success: true, url: dataUrl, kind: isImage ? 'image' : 'video' };
+        }
+        return {
+          success: false,
+          error: 'Large video uploads require an active server connection.'
+        };
+      }
+
+      const headers = getAdminHeaders();
+      const base = getRemoteApiBaseUrl();
+      const uploadUrl = `${base}/api/admin/upload-media`;
+
+      const result = await new Promise<{ success: boolean; url?: string; kind?: 'image' | 'video'; error?: string }>(
+        (resolve) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', uploadUrl, true);
+          xhr.withCredentials = true;
+          xhr.setRequestHeader('Content-Type', uploadMime || 'application/octet-stream');
+          xhr.setRequestHeader('x-file-mime', uploadMime || 'application/octet-stream');
+          xhr.setRequestHeader('x-file-name', uploadName);
+          if (headers['x-admin-token']) {
+            xhr.setRequestHeader('x-admin-token', headers['x-admin-token']);
+          }
+          if (headers['x-user-id']) {
+            xhr.setRequestHeader('x-user-id', headers['x-user-id']);
+          }
+          xhr.upload.onprogress = (evt) => {
+            if (evt.lengthComputable && evt.total > 0) {
+              onProgress?.(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+            }
+          };
+          xhr.onload = () => {
+            try {
+              const json = JSON.parse(xhr.responseText || '{}');
+              if (xhr.status >= 200 && xhr.status < 300 && json?.url) {
+                onProgress?.(100);
+                resolve({
+                  success: true,
+                  url: json.url,
+                  kind: json.kind || (isImage ? 'image' : 'video')
+                });
+              } else {
+                resolve({
+                  success: false,
+                  error: json?.error || `Upload failed (${xhr.status})`
+                });
+              }
+            } catch {
+              resolve({ success: false, error: `Upload failed (${xhr.status})` });
+            }
+          };
+          xhr.onerror = () => {
+            resolve({ success: false, error: 'Network error during file upload.' });
+          };
+          xhr.send(uploadBlob);
+        }
+      );
+
+      return result;
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'File upload failed.' };
+    }
+  };
+
   const deleteProduct = async (id: string) => {
     try {
       const res = await apiFetch(`/api/admin/products/${id}`, {
@@ -4654,6 +4818,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         rejectWithdrawal,
         resolveAdminOrder,
         saveProduct,
+        uploadAdminMedia,
         deleteProduct,
         updateSettings,
         addDepositMarket,

@@ -49,7 +49,7 @@ async function startServer() {
 
     // Explicit fallback for referral landing paths (/invite/:code, /r/:code, /ref/:code)
     app.get('*', async (req: Request, res: Response, next: NextFunction) => {
-      if (req.path.startsWith('/api/') || req.path.startsWith('/downloads/')) {
+      if (req.path.startsWith('/api/') || req.path.startsWith('/downloads/') || req.path.startsWith('/uploads/')) {
         return next();
       }
       try {
@@ -66,7 +66,7 @@ async function startServer() {
     app.get(
       ['/', '/invite', '/invite/:code', '/r/:code', '/ref/:code', '/admin', '/admin/*', '*'],
       (req: Request, res: Response) => {
-        if (req.path.startsWith('/api/') || req.path.startsWith('/downloads/')) {
+        if (req.path.startsWith('/api/') || req.path.startsWith('/downloads/') || req.path.startsWith('/uploads/')) {
           return res.status(404).json({ error: 'Endpoint not found' });
         }
         if (fs.existsSync(distIndexPath)) {

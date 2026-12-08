@@ -5,7 +5,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
-import { db } from '../data/db.js';
+import { db, UPLOADS_DIR, IS_SERVERLESS_MEDIA_ENV } from '../data/db.js';
 import {
   getPublicAppBaseUrl,
   isNonPublicOrigin,
@@ -146,7 +146,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, x-admin-token, x-user-id, x-user-session, x-webhook-secret'
+      'Content-Type, Authorization, x-admin-token, x-user-id, x-user-session, x-webhook-secret, x-file-name, x-file-mime'
     );
     if (req.method === 'OPTIONS') {
       return res.sendStatus(204);
@@ -424,6 +424,23 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
     res.sendFile(apkPath);
   });
 
+  app.get('/uploads/:filename', (req: Request, res: Response) => {
+    const cleanName = path.basename(String(req.params.filename || '').trim());
+    if (!cleanName || !/^[a-zA-Z0-9._-]+$/.test(cleanName)) {
+      return res.status(400).json({ error: 'Invalid media filename' });
+    }
+    const filePath = path.resolve(UPLOADS_DIR, cleanName);
+    const uploadsRoot = path.resolve(UPLOADS_DIR);
+    if (!filePath.startsWith(uploadsRoot + path.sep) && filePath !== uploadsRoot) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'Media file not found' });
+    }
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(filePath);
+  });
+
   // ==========================================
   // 3. AUTHENTICATION & USERS
   // ==========================================
@@ -556,21 +573,24 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
   app.post('/api/auth/admin-login', (req: Request, res: Response) => {
     try {
-      const { email, password, userId } = req.body || {};
-      const token = db.verifyAdminLogin(email || '', password || '', userId);
-      if (token) {
+      const { email, username, password, userId } = req.body || {};
+      const identifier = typeof username === 'string' && username.trim() ? username : email || '';
+      const result = db.verifyAdminLoginWithUser(identifier, password || '', userId);
+      if (result?.token) {
         res.json({
           success: true,
-          token,
+          token: result.token,
+          user: result.user,
+          userSessionToken: db.issueUserSessionToken(result.user),
           admin: {
-            id: 'ADMIN-001',
-            name: 'Chief Platform Administrator',
-            email: 'admin@cryptoearngo.com',
+            id: result.user.id,
+            name: result.user.name,
+            email: result.user.email,
             role: 'admin'
           }
         });
       } else {
-        res.status(401).json({ error: 'Invalid admin email or password!' });
+        res.status(401).json({ error: 'Invalid verified username/email or password!' });
       }
     } catch (err: any) {
       console.error('[API Error] POST /api/auth/admin-login:', err?.message || err);
@@ -870,7 +890,15 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
   app.post('/api/products/buy', (req: Request, res: Response) => {
     try {
-      const { userId, productId, paymentMode, shippingInfo, quantity, selectedOptions } = req.body || {};
+      const {
+        userId,
+        productId,
+        paymentMode,
+        shippingInfo,
+        quantity,
+        selectedOptions,
+        clientRequestId
+      } = req.body || {};
       if (!userId || !productId) {
         return res.status(400).json({ error: 'userId and productId are required' });
       }
@@ -878,7 +906,8 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         paymentMode,
         shippingInfo,
         quantity,
-        selectedOptions
+        selectedOptions,
+        clientRequestId
       });
       const updatedUser = db.getUserById(userId);
       res.json({
@@ -1378,6 +1407,133 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
   // 9. ADMIN DASHBOARD APIS (PROTECTED)
   // ==========================================
   app.use('/api/admin', requireAdminAuth);
+
+  const rawMediaBodyParser = express.raw({
+    type: ['image/*', 'video/*', 'application/octet-stream'],
+    limit: '35mb'
+  });
+
+  const ALLOWED_IMAGE_MIMES: Record<string, string> = {
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/png': '.png',
+    'image/webp': '.webp',
+    'image/gif': '.gif'
+  };
+  const ALLOWED_VIDEO_MIMES: Record<string, string> = {
+    'video/mp4': '.mp4',
+    'video/webm': '.webm',
+    'video/quicktime': '.mov',
+    'video/x-m4v': '.m4v',
+    'video/ogg': '.ogg'
+  };
+
+  app.post('/api/admin/upload-media', rawMediaBodyParser, (req: Request, res: Response) => {
+    try {
+      let buffer: Buffer | null = null;
+      let rawMime = String(req.headers['x-file-mime'] || req.headers['content-type'] || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      let rawName = String(req.headers['x-file-name'] || '').trim();
+
+      if (Buffer.isBuffer(req.body)) {
+        buffer = req.body;
+      } else if (req.body && typeof req.body === 'object') {
+        const { dataUrl, dataBase64, mimeType, fileName } = req.body as Record<string, unknown>;
+        if (typeof mimeType === 'string' && mimeType.trim()) {
+          rawMime = mimeType.trim().toLowerCase();
+        }
+        if (typeof fileName === 'string' && fileName.trim()) {
+          rawName = fileName.trim();
+        }
+        const sourceStr = typeof dataUrl === 'string' ? dataUrl : typeof dataBase64 === 'string' ? dataBase64 : '';
+        const match = sourceStr.match(/^data:([^;]+);base64,(.+)$/i);
+        if (match) {
+          if (!rawMime || rawMime === 'application/json') {
+            rawMime = match[1].trim().toLowerCase();
+          }
+          buffer = Buffer.from(match[2], 'base64');
+        } else if (typeof dataBase64 === 'string' && dataBase64.trim()) {
+          buffer = Buffer.from(dataBase64.trim(), 'base64');
+        }
+      }
+
+      if (!buffer || buffer.length === 0) {
+        return res.status(400).json({ error: 'No media file payload received.' });
+      }
+
+      const maxBytes = 30 * 1024 * 1024;
+      if (buffer.length > maxBytes) {
+        return res.status(413).json({ error: 'File exceeds the 30 MB maximum upload limit.' });
+      }
+
+      const extFromName = path.extname(rawName).toLowerCase();
+      if (!rawMime || rawMime === 'application/octet-stream' || rawMime === 'application/json') {
+        if (extFromName === '.jpg' || extFromName === '.jpeg') rawMime = 'image/jpeg';
+        else if (extFromName === '.png') rawMime = 'image/png';
+        else if (extFromName === '.webp') rawMime = 'image/webp';
+        else if (extFromName === '.gif') rawMime = 'image/gif';
+        else if (extFromName === '.mp4' || extFromName === '.m4v') rawMime = 'video/mp4';
+        else if (extFromName === '.webm') rawMime = 'video/webm';
+        else if (extFromName === '.mov') rawMime = 'video/quicktime';
+        else if (extFromName === '.ogg') rawMime = 'video/ogg';
+      }
+
+      const isImage = Boolean(ALLOWED_IMAGE_MIMES[rawMime]);
+      const isVideo = Boolean(ALLOWED_VIDEO_MIMES[rawMime]);
+      if (!isImage && !isVideo) {
+        return res.status(400).json({
+          error: 'Unsupported file format. Please upload JPG, PNG, WebP, GIF images or MP4, WebM, MOV video.'
+        });
+      }
+
+      const ext = ALLOWED_IMAGE_MIMES[rawMime] || ALLOWED_VIDEO_MIMES[rawMime] || (isImage ? '.jpg' : '.mp4');
+      const kind: 'image' | 'video' = isImage ? 'image' : 'video';
+
+      // In stateless serverless environments, keep compact compressed images inline so they never 404 across instances
+      if (IS_SERVERLESS_MEDIA_ENV) {
+        if (isImage && buffer.length <= 900 * 1024) {
+          return res.json({
+            success: true,
+            kind,
+            mimeType: rawMime,
+            size: buffer.length,
+            url: `data:${rawMime};base64,${buffer.toString('base64')}`
+          });
+        }
+        if (isVideo && buffer.length <= 3_500_000) {
+          return res.json({
+            success: true,
+            kind,
+            mimeType: rawMime,
+            size: buffer.length,
+            url: `data:${rawMime};base64,${buffer.toString('base64')}`
+          });
+        }
+      }
+
+      if (!fs.existsSync(UPLOADS_DIR)) {
+        fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+      }
+      const savedName = `${kind}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+      const targetPath = path.resolve(UPLOADS_DIR, savedName);
+      fs.writeFileSync(targetPath, buffer);
+
+      console.log(`[Media Upload] Saved ${kind} (${(buffer.length / 1024).toFixed(1)} KB): /uploads/${savedName}`);
+      return res.json({
+        success: true,
+        kind,
+        mimeType: rawMime,
+        size: buffer.length,
+        filename: savedName,
+        url: `/uploads/${savedName}`
+      });
+    } catch (err: any) {
+      console.error('[API Error] POST /api/admin/upload-media:', err?.message || err);
+      return res.status(500).json({ error: err?.message || 'Media upload failed' });
+    }
+  });
 
   app.post('/api/admin/change-password', (req: Request, res: Response) => {
     try {
