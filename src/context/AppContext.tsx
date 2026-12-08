@@ -60,6 +60,7 @@ import {
   syncDepositToFirestore,
   syncWithdrawalToFirestore,
   syncOrderToFirestore,
+  syncTransactionToFirestore,
   syncUserWalletToFirestore,
   subscribeFirestorePublicSync,
   subscribeFirestoreAdminQueue,
@@ -597,6 +598,7 @@ interface AppContextType {
   allDeposits: DepositRequest[];
   allWithdrawals: WithdrawalRequest[];
   allOrders: Order[];
+  allTransactions: Transaction[];
   auditLogs: any[];
   adminNotificationLogs: NotificationLog[];
 
@@ -825,6 +827,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [allDeposits, setAllDeposits] = useState<DepositRequest[]>([]);
   const [allWithdrawals, setAllWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [allOrders, setAllOrders] = useState<Order[]>([]);
+  const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [adminNotificationLogs, setAdminNotificationLogs] = useState<NotificationLog[]>([]);
 
@@ -1142,12 +1145,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...(activeUserId ? { 'x-user-id': activeUserId } : {})
       };
       try {
-        const [statsRes, usersRes, depRes, wthRes, ordersRes, logsRes, notifRes] = await Promise.all([
+        const [statsRes, usersRes, depRes, wthRes, ordersRes, txsRes, logsRes, notifRes] = await Promise.all([
           apiFetch('/api/admin/stats', { headers, cache: 'no-store' }),
           apiFetch('/api/admin/users', { headers, cache: 'no-store' }),
           apiFetch('/api/admin/deposits', { headers, cache: 'no-store' }),
           apiFetch('/api/admin/withdrawals', { headers, cache: 'no-store' }),
           apiFetch('/api/admin/orders', { headers, cache: 'no-store' }),
+          apiFetch('/api/admin/transactions', { headers, cache: 'no-store' }),
           apiFetch('/api/admin/audit-logs', { headers, cache: 'no-store' }),
           apiFetch('/api/admin/notifications', { headers, cache: 'no-store' })
         ]);
@@ -1190,6 +1194,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const incomingOrders: Order[] = (await ordersRes.json()).orders || [];
           setAllOrders((prev) =>
             mergeOrdersList(prev, incomingOrders, settledOrdersRef.current, useUnionMerge)
+          );
+        }
+
+        if (txsRes.ok) {
+          const incomingTxs: Transaction[] = (await txsRes.json()).transactions || [];
+          setAllTransactions((prev) =>
+            mergeTransactionsList(prev, incomingTxs, useUnionMerge)
           );
         }
 
@@ -1440,6 +1451,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAllDeposits([]);
       setAllWithdrawals([]);
       setAllOrders([]);
+      setAllTransactions([]);
       setAuditLogs([]);
       setAdminNotificationLogs([]);
     }
@@ -1622,8 +1634,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'deposit_submitted': {
           const deposit: DepositRequest | undefined = payload?.deposit || payload;
+          const depTxs: Transaction[] = [
+            ...(payload?.transaction ? [payload.transaction] : []),
+            ...(Array.isArray(payload?.transactions) ? payload.transactions : [])
+          ].filter((t): t is Transaction => Boolean(t?.id));
           if (deposit?.id && activeAdmin) {
             setAllDeposits(prev => mergeDepositsList(prev, [deposit], settledDepositsRef.current, true));
+            if (depTxs.length > 0) {
+              setAllTransactions(prev => mergeTransactionsList(prev, depTxs, true));
+            }
             setAdminStats(prev =>
               prev
                 ? {
@@ -1645,6 +1664,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           if (activeUser && deposit?.userId === activeUser.id) {
             setUserDeposits(prev => mergeDepositsList(prev, [deposit], settledDepositsRef.current, true));
+            const mine = depTxs.filter(t => t.userId === activeUser.id);
+            if (mine.length > 0) {
+              setUserTransactions(prev => mergeTransactionsList(prev, mine, true));
+            }
             fetchUserDataRef.current(activeUser.id);
           }
           fetchPublicFeedRef.current();
@@ -1652,6 +1675,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'deposit_updated': {
           const { deposit, user } = payload || {};
+          const depTxs: Transaction[] = [
+            ...(payload?.transaction ? [payload.transaction] : []),
+            ...(Array.isArray(payload?.transactions) ? payload.transactions : [])
+          ].filter((t): t is Transaction => Boolean(t?.id));
           if (activeUser && deposit && activeUser.id === deposit.userId) {
             if (deposit.status === 'approved') {
               const bdtPart = deposit.amountBdt ? ` (৳${Number(deposit.amountBdt).toLocaleString()} BDT)` : '';
@@ -1660,11 +1687,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               notify(`Deposit Rejected: ${deposit.notes || 'Verification failed'}`, 'error');
             }
             setUserDeposits(prev => mergeDepositsList(prev, [deposit], settledDepositsRef.current, true));
+            const mine = depTxs.filter(t => t.userId === activeUser.id);
+            if (mine.length > 0) {
+              setUserTransactions(prev => mergeTransactionsList(prev, mine, true));
+            }
             if (user) applyUserStateUpdate(user);
             fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin && deposit?.id) {
             setAllDeposits(prev => mergeDepositsList(prev, [deposit], settledDepositsRef.current, true));
+            if (depTxs.length > 0) {
+              setAllTransactions(prev => mergeTransactionsList(prev, depTxs, true));
+            }
             if (user?.id) {
               setAllUsers(prev => mergeUsersList(prev, [user], true));
             }
@@ -1676,13 +1710,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         case 'withdrawal_submitted': {
           const withdrawal: WithdrawalRequest | undefined = payload?.withdrawal || payload;
           const user: User | undefined = payload?.user;
+          const wthTxs: Transaction[] = [
+            ...(payload?.transaction ? [payload.transaction] : []),
+            ...(Array.isArray(payload?.transactions) ? payload.transactions : [])
+          ].filter((t): t is Transaction => Boolean(t?.id));
           if (activeUser && withdrawal && activeUser.id === withdrawal.userId) {
             setUserWithdrawals(prev => mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true));
+            const mine = wthTxs.filter(t => t.userId === activeUser.id);
+            if (mine.length > 0) {
+              setUserTransactions(prev => mergeTransactionsList(prev, mine, true));
+            }
             if (user) applyUserStateUpdate(user);
             fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin && withdrawal?.id) {
             setAllWithdrawals(prev => mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true));
+            if (wthTxs.length > 0) {
+              setAllTransactions(prev => mergeTransactionsList(prev, wthTxs, true));
+            }
             if (user?.id) {
               setAllUsers(prev => mergeUsersList(prev, [user], true));
             }
@@ -1711,6 +1756,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'withdrawal_updated': {
           const { withdrawal, user } = payload || {};
+          const wthTxs: Transaction[] = [
+            ...(payload?.transaction ? [payload.transaction] : []),
+            ...(Array.isArray(payload?.transactions) ? payload.transactions : [])
+          ].filter((t): t is Transaction => Boolean(t?.id));
           if (activeUser && withdrawal && activeUser.id === withdrawal.userId) {
             if (withdrawal.status === 'approved') {
               const paidLabel = withdrawal.currency === 'BDT' && withdrawal.finalAmountBdt
@@ -1724,11 +1773,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               notify(`Withdrawal Rejected: ${withdrawal.notes}. Funds refunded to balance.`, 'warning');
             }
             setUserWithdrawals(prev => mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true));
+            const mine = wthTxs.filter(t => t.userId === activeUser.id);
+            if (mine.length > 0) {
+              setUserTransactions(prev => mergeTransactionsList(prev, mine, true));
+            }
             if (user) applyUserStateUpdate(user);
             fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin && withdrawal?.id) {
             setAllWithdrawals(prev => mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true));
+            if (wthTxs.length > 0) {
+              setAllTransactions(prev => mergeTransactionsList(prev, wthTxs, true));
+            }
             if (user?.id) {
               setAllUsers(prev => mergeUsersList(prev, [user], true));
             }
@@ -1834,11 +1890,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (activeUser) fetchUserDataRef.current(activeUser.id);
           break;
         }
+        case 'transaction_created':
+        case 'transaction_updated': {
+          const incomingTxs: Transaction[] = [
+            ...(payload?.transaction ? [payload.transaction] : []),
+            ...(Array.isArray(payload?.transactions) ? payload.transactions : []),
+            ...(payload?.id && payload?.type ? [payload as Transaction] : [])
+          ].filter((t): t is Transaction => Boolean(t?.id));
+          if (incomingTxs.length > 0) {
+            if (activeUser) {
+              const mine = incomingTxs.filter(t => t.userId === activeUser.id);
+              if (mine.length > 0) {
+                setUserTransactions(prev => mergeTransactionsList(prev, mine, true));
+              }
+            }
+            if (activeAdmin) {
+              setAllTransactions(prev => mergeTransactionsList(prev, incomingTxs, true));
+            }
+          }
+          if (payload?.user?.id) {
+            if (activeUser && activeUser.id === payload.user.id) {
+              applyUserStateUpdate(payload.user);
+            }
+            if (activeAdmin) {
+              setAllUsers(prev => mergeUsersList(prev, [payload.user], true));
+            }
+          }
+          break;
+        }
         case 'reward_claimed': {
+          const claimTxs: Transaction[] = [
+            ...(payload?.transaction ? [payload.transaction] : []),
+            ...(Array.isArray(payload?.transactions) ? payload.transactions : [])
+          ].filter((t): t is Transaction => Boolean(t?.id));
           if (activeUser && payload.user && activeUser.id === payload.user.id) {
+            applyUserStateUpdate(payload.user);
+            if (claimTxs.length > 0) {
+              setUserTransactions(prev => mergeTransactionsList(prev, claimTxs, true));
+            }
             fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin) {
+            if (claimTxs.length > 0) {
+              setAllTransactions(prev => mergeTransactionsList(prev, claimTxs, true));
+            }
+            if (payload?.user?.id) {
+              setAllUsers(prev => mergeUsersList(prev, [payload.user], true));
+            }
             fetchAdminDataRef.current();
           }
           break;
@@ -1906,11 +2004,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         case 'order_created': {
           const newOrder: Order | undefined = payload?.order;
           const buyer: User | undefined = payload?.user;
+          const ordTxs: Transaction[] = [
+            ...(payload?.transaction ? [payload.transaction] : []),
+            ...(Array.isArray(payload?.transactions) ? payload.transactions : [])
+          ].filter((t): t is Transaction => Boolean(t?.id));
           if (activeAdmin && newOrder?.id && !newOrder.sellerId) {
-            setAllOrders(prev => {
-              if (prev.some(o => o.id === newOrder.id)) return prev;
-              return [newOrder, ...prev];
-            });
+            setAllOrders(prev => mergeOrdersList(prev, [newOrder], settledOrdersRef.current, true));
+            if (ordTxs.length > 0) {
+              setAllTransactions(prev => mergeTransactionsList(prev, ordTxs, true));
+            }
             setAdminStats(prev => {
               if (!prev) return prev;
               const paidAmt = Number(newOrder.paidAmount ?? newOrder.productPrice ?? 0);
@@ -1928,7 +2030,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               };
             });
             if (buyer?.id) {
-              setAllUsers(prev => prev.map(u => (u.id === buyer.id ? buyer : u)));
+              setAllUsers(prev => mergeUsersList(prev, [buyer], true));
             }
             const paidAmt = Number(newOrder.paidAmount ?? newOrder.productPrice ?? 0);
             notify(
@@ -1950,6 +2052,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           fetchProductsRef.current();
           if (activeUser && (!buyer || buyer.id === activeUser.id || activeUser.id === buyer.referredBy)) {
+            if (ordTxs.length > 0) {
+              const mine = ordTxs.filter(t => t.userId === activeUser.id);
+              if (mine.length > 0) {
+                setUserTransactions(prev => mergeTransactionsList(prev, mine, true));
+              }
+            }
             fetchUserDataRef.current(activeUser.id);
           }
           break;
@@ -1959,10 +2067,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const updatedBuyer: User | undefined = payload?.buyer;
           const targetBuyerId: string | undefined = payload?.buyerId || updatedOrder?.userId;
           const orderAction: 'complete' | 'cancel' | undefined = payload?.action;
+          const ordTxs: Transaction[] = [
+            ...(payload?.transaction ? [payload.transaction] : []),
+            ...(Array.isArray(payload?.transactions) ? payload.transactions : [])
+          ].filter((t): t is Transaction => Boolean(t?.id));
           if (activeAdmin && updatedOrder?.id && !updatedOrder.sellerId) {
-            setAllOrders(prev => prev.map(o => (o.id === updatedOrder.id ? updatedOrder : o)));
+            setAllOrders(prev => mergeOrdersList(prev, [updatedOrder], settledOrdersRef.current, true));
+            if (ordTxs.length > 0) {
+              setAllTransactions(prev => mergeTransactionsList(prev, ordTxs, true));
+            }
             if (updatedBuyer?.id) {
-              setAllUsers(prev => prev.map(u => (u.id === updatedBuyer.id ? updatedBuyer : u)));
+              setAllUsers(prev => mergeUsersList(prev, [updatedBuyer], true));
             }
             fetchAdminDataRef.current();
           }
@@ -1980,6 +2095,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   'warning'
                 );
               }
+              setUserOrders(prev => mergeOrdersList(prev, [updatedOrder], settledOrdersRef.current, true));
+              const mine = ordTxs.filter(t => t.userId === activeUser.id);
+              if (mine.length > 0) {
+                setUserTransactions(prev => mergeTransactionsList(prev, mine, true));
+              }
               if (updatedBuyer?.id === activeUser.id) {
                 applyUserStateUpdate(updatedBuyer);
               }
@@ -1991,9 +2111,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'seller_order_updated': {
           const { action, order, seller, buyer, buyerId } = payload || {};
+          const ordTxs: Transaction[] = [
+            ...(payload?.transaction ? [payload.transaction] : []),
+            ...(Array.isArray(payload?.transactions) ? payload.transactions : [])
+          ].filter((t): t is Transaction => Boolean(t?.id));
+          if (activeAdmin && ordTxs.length > 0) {
+            setAllTransactions(prev => mergeTransactionsList(prev, ordTxs, true));
+          }
           if (activeUser && order) {
             if (activeUser.id === order.sellerId) {
               setSellerOrders(prev => prev.map(o => (o.id === order.id ? order : o)));
+              const mine = ordTxs.filter(t => t.userId === activeUser.id);
+              if (mine.length > 0) {
+                setUserTransactions(prev => mergeTransactionsList(prev, mine, true));
+              }
               if (seller) applyUserStateUpdate(seller);
               fetchUserDataRef.current(activeUser.id);
             }
@@ -2008,6 +2139,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   `Order #${order.id} cancelled by seller. $${Number(order.paidAmount ?? order.productPrice).toFixed(2)} USDT refunded to your wallet.`,
                   'warning'
                 );
+              }
+              const mine = ordTxs.filter(t => t.userId === activeUser.id);
+              if (mine.length > 0) {
+                setUserTransactions(prev => mergeTransactionsList(prev, mine, true));
               }
               if (buyer) applyUserStateUpdate(buyer);
               fetchUserDataRef.current(activeUser.id);
@@ -2098,6 +2233,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'deposit_updated',
       'withdrawal_submitted',
       'withdrawal_updated',
+      'transaction_created',
+      'transaction_updated',
       'product_updated',
       'task_updated',
       'product_comment_added',
@@ -2381,6 +2518,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           mergeWithdrawalsList(prev, fsWths, settledWithdrawalsRef.current, true)
         );
       },
+      onOrders: (fsOrders) => {
+        if (!fsOrders.length) return;
+        setUserOrders((prev) =>
+          mergeOrdersList(prev, fsOrders, settledOrdersRef.current, true)
+        );
+      },
+      onTransactions: (fsTxs) => {
+        if (!fsTxs.length) return;
+        setUserTransactions((prev) => mergeTransactionsList(prev, fsTxs, true));
+      },
       onWallet: (wallet: FirestoreUserWallet) => {
         const prev = latestUserStateRef.current;
         if (!prev) return;
@@ -2473,6 +2620,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
           return next;
         });
+      },
+      onOrders: (fsOrders) => {
+        if (!fsOrders.length) return;
+        setAllOrders((prev) => mergeOrdersList(prev, fsOrders, settledOrdersRef.current, true));
+      },
+      onTransactions: (fsTxs) => {
+        if (!fsTxs.length) return;
+        setAllTransactions((prev) => mergeTransactionsList(prev, fsTxs, true));
       },
       onWallets: (fsWallets) => {
         if (!fsWallets.length) return;
@@ -2876,6 +3031,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAllDeposits([]);
     setAllWithdrawals([]);
     setAllOrders([]);
+    setAllTransactions([]);
     setAuditLogs([]);
     setAdminNotificationLogs([]);
     addToast('Admin session logged out.', 'info');
@@ -2977,6 +3133,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setAllOrders((prev) => mergeOrdersList(prev, [data.order], settledOrdersRef.current, true));
         }
         void syncOrderToFirestore(data.order, firebaseUser?.uid);
+      }
+      if (data?.transaction?.id) {
+        const tx = data.transaction as Transaction;
+        setUserTransactions((prev) => mergeTransactionsList(prev, [tx], true));
+        if (isAdmin) {
+          setAllTransactions((prev) => mergeTransactionsList(prev, [tx], true));
+        }
+        void syncTransactionToFirestore(tx, firebaseUser?.uid);
       }
       await Promise.all([
         fetchUserData(currentUser.id),
@@ -3168,6 +3332,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (data.seller) {
         applyUserStateUpdate(data.seller, data.userSessionToken);
+        void syncUserWalletToFirestore(data.seller, firebaseUser?.uid, data.userSessionToken);
+      }
+      if (data.transaction?.id) {
+        const tx = data.transaction as Transaction;
+        if (tx.userId === currentUser.id) {
+          setUserTransactions((prev) => mergeTransactionsList(prev, [tx], true));
+        }
+        if (isAdmin) {
+          setAllTransactions((prev) => mergeTransactionsList(prev, [tx], true));
+        }
+        void syncTransactionToFirestore(tx, tx.userId === currentUser.id ? firebaseUser?.uid : undefined);
       }
       await Promise.all([fetchSellerOrders(), fetchUserData(currentUser.id), fetchProducts()]);
       const paidVal = Number(data.order?.paidAmount ?? data.order?.productPrice ?? 0).toFixed(2);
@@ -3224,6 +3399,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         void syncDepositToFirestore(data.deposit, firebaseUser?.uid);
       }
+      const depTxs: Transaction[] = [
+        ...(data?.transaction ? [data.transaction] : []),
+        ...(Array.isArray(data?.transactions) ? data.transactions : [])
+      ].filter((t): t is Transaction => Boolean(t?.id));
+      if (depTxs.length > 0) {
+        setUserTransactions((prev) => mergeTransactionsList(prev, depTxs, true));
+        if (isAdmin) {
+          setAllTransactions((prev) => mergeTransactionsList(prev, depTxs, true));
+        }
+        depTxs.forEach((tx) => void syncTransactionToFirestore(tx, firebaseUser?.uid));
+      }
       await Promise.all([
         fetchUserData(currentUser.id),
         fetchPublicFeed(),
@@ -3274,6 +3460,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         void syncWithdrawalToFirestore(data.withdrawal, firebaseUser?.uid);
       }
+      const wthTxs: Transaction[] = [
+        ...(data?.transaction ? [data.transaction] : []),
+        ...(Array.isArray(data?.transactions) ? data.transactions : [])
+      ].filter((t): t is Transaction => Boolean(t?.id));
+      if (wthTxs.length > 0) {
+        setUserTransactions((prev) => mergeTransactionsList(prev, wthTxs, true));
+        if (isAdmin) {
+          setAllTransactions((prev) => mergeTransactionsList(prev, wthTxs, true));
+        }
+        wthTxs.forEach((tx) => void syncTransactionToFirestore(tx, firebaseUser?.uid));
+      }
       await Promise.all([
         fetchUserData(currentUser.id),
         fetchPublicFeed(),
@@ -3309,6 +3506,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (data?.user) {
         applyUserStateUpdate(data.user, data.userSessionToken);
+        void syncUserWalletToFirestore(data.user, firebaseUser?.uid, data.userSessionToken);
+      }
+      if (data?.order) {
+        setUserOrders((prev) => mergeOrdersList(prev, [data.order], settledOrdersRef.current, true));
+      }
+      if (data?.transaction?.id) {
+        const tx = data.transaction as Transaction;
+        setUserTransactions((prev) => mergeTransactionsList(prev, [tx], true));
+        if (isAdmin) {
+          setAllTransactions((prev) => mergeTransactionsList(prev, [tx], true));
+        }
+        void syncTransactionToFirestore(tx, firebaseUser?.uid);
       }
       await fetchUserData(currentUser.id);
       await fetchDemoUsers();
@@ -3341,6 +3550,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (data?.user) {
         applyUserStateUpdate(data.user, data.userSessionToken);
+        void syncUserWalletToFirestore(data.user, firebaseUser?.uid, data.userSessionToken);
+      }
+      if (data?.transaction?.id) {
+        const tx = data.transaction as Transaction;
+        setUserTransactions((prev) => mergeTransactionsList(prev, [tx], true));
+        if (isAdmin) {
+          setAllTransactions((prev) => mergeTransactionsList(prev, [tx], true));
+        }
+        void syncTransactionToFirestore(tx, firebaseUser?.uid);
       }
       await fetchUserData(currentUser.id);
       await fetchDemoUsers();
@@ -3707,8 +3925,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ notes, snapshot, userSnapshot })
       });
       const data = await parseJsonSafe(res).catch(() => ({}));
+      const syncReturnedTransactions = (
+        payload: any,
+        ownerFirebaseUid?: string
+      ) => {
+        const txs: Transaction[] = [
+          ...(payload?.transaction ? [payload.transaction] : []),
+          ...(Array.isArray(payload?.transactions) ? payload.transactions : [])
+        ].filter((t): t is Transaction => Boolean(t?.id));
+        if (txs.length === 0) return;
+        setAllTransactions((prev) => mergeTransactionsList(prev, txs, true));
+        const activeUid = latestUserStateRef.current?.id;
+        if (activeUid) {
+          const mine = txs.filter((t) => t.userId === activeUid);
+          if (mine.length > 0) {
+            setUserTransactions((prev) => mergeTransactionsList(prev, mine, true));
+          }
+        }
+        txs.forEach((tx) => void syncTransactionToFirestore(tx, ownerFirebaseUid));
+      };
+
       if (res.ok && data?.deposit) {
         applySettledDepositState(data.deposit, data.user, data.targetUserSessionToken);
+        syncReturnedTransactions(data, snapshot?.firebaseUid);
         void syncDepositToFirestore(data.deposit, snapshot?.firebaseUid);
         if (data?.user) {
           void syncUserWalletToFirestore(data.user, snapshot?.firebaseUid, data.targetUserSessionToken);
@@ -3736,6 +3975,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : undefined);
         if (settledDeposit) {
           applySettledDepositState(settledDeposit, data?.user, data?.targetUserSessionToken);
+          syncReturnedTransactions(data, snapshot?.firebaseUid);
           void syncDepositToFirestore(settledDeposit, snapshot?.firebaseUid);
         }
         if (data?.user) {
@@ -3768,8 +4008,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ reason, snapshot, userSnapshot })
       });
       const data = await parseJsonSafe(res).catch(() => ({}));
+      const rejTxs: Transaction[] = [
+        ...(data?.transaction ? [data.transaction] : []),
+        ...(Array.isArray(data?.transactions) ? data.transactions : [])
+      ].filter((t): t is Transaction => Boolean(t?.id));
       if (res.ok && data?.deposit) {
         applySettledDepositState(data.deposit, data.user, data.targetUserSessionToken);
+        if (rejTxs.length > 0) {
+          setAllTransactions((prev) => mergeTransactionsList(prev, rejTxs, true));
+          rejTxs.forEach((tx) => void syncTransactionToFirestore(tx, snapshot?.firebaseUid));
+        }
         void syncDepositToFirestore(data.deposit, snapshot?.firebaseUid);
         addToast(`Deposit #${id} rejected.`, 'info');
         await fetchAdminData();
@@ -3794,6 +4042,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : undefined);
         if (settledDeposit) {
           applySettledDepositState(settledDeposit, data?.user, data?.targetUserSessionToken);
+          if (rejTxs.length > 0) {
+            setAllTransactions((prev) => mergeTransactionsList(prev, rejTxs, true));
+            rejTxs.forEach((tx) => void syncTransactionToFirestore(tx, snapshot?.firebaseUid));
+          }
           void syncDepositToFirestore(settledDeposit, snapshot?.firebaseUid);
         }
         addToast(`Deposit #${id} is already ${fallbackStatus} — synced.`, 'info');
@@ -3823,8 +4075,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ txHash, notes, snapshot, userSnapshot })
       });
       const data = await parseJsonSafe(res).catch(() => ({}));
+      const appWthTxs: Transaction[] = [
+        ...(data?.transaction ? [data.transaction] : []),
+        ...(Array.isArray(data?.transactions) ? data.transactions : [])
+      ].filter((t): t is Transaction => Boolean(t?.id));
       if (res.ok && data?.withdrawal) {
         applySettledWithdrawalState(data.withdrawal, data.user, data.targetUserSessionToken);
+        if (appWthTxs.length > 0) {
+          setAllTransactions((prev) => mergeTransactionsList(prev, appWthTxs, true));
+          appWthTxs.forEach((tx) => void syncTransactionToFirestore(tx, snapshot?.firebaseUid));
+        }
         void syncWithdrawalToFirestore(data.withdrawal, snapshot?.firebaseUid);
         if (data?.user) {
           void syncUserWalletToFirestore(data.user, snapshot?.firebaseUid, data.targetUserSessionToken);
@@ -3852,6 +4112,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : undefined);
         if (settledWth) {
           applySettledWithdrawalState(settledWth, data?.user, data?.targetUserSessionToken);
+          if (appWthTxs.length > 0) {
+            setAllTransactions((prev) => mergeTransactionsList(prev, appWthTxs, true));
+            appWthTxs.forEach((tx) => void syncTransactionToFirestore(tx, snapshot?.firebaseUid));
+          }
           void syncWithdrawalToFirestore(settledWth, snapshot?.firebaseUid);
         }
         if (data?.user) {
@@ -3884,8 +4148,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ reason, snapshot, userSnapshot })
       });
       const data = await parseJsonSafe(res).catch(() => ({}));
+      const rejWthTxs: Transaction[] = [
+        ...(data?.transaction ? [data.transaction] : []),
+        ...(Array.isArray(data?.transactions) ? data.transactions : [])
+      ].filter((t): t is Transaction => Boolean(t?.id));
       if (res.ok && data?.withdrawal) {
         applySettledWithdrawalState(data.withdrawal, data.user, data.targetUserSessionToken);
+        if (rejWthTxs.length > 0) {
+          setAllTransactions((prev) => mergeTransactionsList(prev, rejWthTxs, true));
+          const activeUid = latestUserStateRef.current?.id;
+          if (activeUid) {
+            const mine = rejWthTxs.filter((t) => t.userId === activeUid);
+            if (mine.length > 0) {
+              setUserTransactions((prev) => mergeTransactionsList(prev, mine, true));
+            }
+          }
+          rejWthTxs.forEach((tx) => void syncTransactionToFirestore(tx, snapshot?.firebaseUid));
+        }
         void syncWithdrawalToFirestore(data.withdrawal, snapshot?.firebaseUid);
         if (data?.user) {
           void syncUserWalletToFirestore(data.user, snapshot?.firebaseUid, data.targetUserSessionToken);
@@ -3913,6 +4192,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : undefined);
         if (settledWth) {
           applySettledWithdrawalState(settledWth, data?.user, data?.targetUserSessionToken);
+          if (rejWthTxs.length > 0) {
+            setAllTransactions((prev) => mergeTransactionsList(prev, rejWthTxs, true));
+            rejWthTxs.forEach((tx) => void syncTransactionToFirestore(tx, snapshot?.firebaseUid));
+          }
           void syncWithdrawalToFirestore(settledWth, snapshot?.firebaseUid);
         }
         if (data?.user) {
@@ -3956,14 +4239,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             expiresAt: Date.now() + 5 * 60 * 1000
           });
           setAllOrders((prev) => mergeOrdersList(prev, [data.order], settledOrdersRef.current, true));
-          void syncOrderToFirestore(data.order);
+          void syncOrderToFirestore(data.order, snapshot?.firebaseUid);
+        }
+        const ordTxs: Transaction[] = [
+          ...(data?.transaction ? [data.transaction] : []),
+          ...(Array.isArray(data?.transactions) ? data.transactions : [])
+        ].filter((t): t is Transaction => Boolean(t?.id));
+        if (ordTxs.length > 0) {
+          setAllTransactions((prev) => mergeTransactionsList(prev, ordTxs, true));
+          const activeUid = latestUserStateRef.current?.id;
+          if (activeUid) {
+            const mine = ordTxs.filter((t) => t.userId === activeUid);
+            if (mine.length > 0) {
+              setUserTransactions((prev) => mergeTransactionsList(prev, mine, true));
+            }
+          }
+          ordTxs.forEach((tx) => void syncTransactionToFirestore(tx, snapshot?.firebaseUid));
         }
         if (data?.buyer?.id) {
           setAllUsers((prev) => mergeUsersList(prev, [data.buyer], true));
           if (latestUserStateRef.current?.id === data.buyer.id) {
             applyUserStateUpdate(data.buyer, data.targetUserSessionToken);
           }
-          void syncUserWalletToFirestore(data.buyer, undefined, data.targetUserSessionToken);
+          void syncUserWalletToFirestore(data.buyer, snapshot?.firebaseUid, data.targetUserSessionToken);
         }
         addToast(
           action === 'complete'
@@ -4310,6 +4608,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         allDeposits,
         allWithdrawals,
         allOrders,
+        allTransactions,
         auditLogs,
         adminNotificationLogs,
         refreshAllData,

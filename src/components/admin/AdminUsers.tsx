@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { apiFetch } from '../../utils/apiTransport';
@@ -33,13 +33,50 @@ import {
 import { User } from '../../types';
 
 export const AdminUsers: React.FC = () => {
-  const { allUsers, createVerifiedUser, updateUserStatus, toggleUserVerified, updateVerifiedUserId, addToast, adminToken, currentUser } = useApp();
+  const {
+    allUsers,
+    allDeposits,
+    allWithdrawals,
+    allOrders,
+    allTransactions,
+    createVerifiedUser,
+    updateUserStatus,
+    toggleUserVerified,
+    updateVerifiedUserId,
+    addToast,
+    adminToken,
+    currentUser
+  } = useApp();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended' | 'banned'>('all');
   const [verifiedFilter, setVerifiedFilter] = useState<'all' | 'verified' | 'unverified'>('all');
   const [selectedUserLedger, setSelectedUserLedger] = useState<any | null>(null);
   const [isLoadingLedger, setIsLoadingLedger] = useState(false);
+
+  const openLedgerUserId = selectedUserLedger?.user?.id;
+  useEffect(() => {
+    if (!openLedgerUserId) return;
+    const sortNewest = <T extends { createdAt: string }>(arr: T[]) =>
+      [...arr].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    setSelectedUserLedger((prev: any | null) => {
+      if (!prev || prev.user?.id !== openLedgerUserId) return prev;
+      const liveUser = allUsers.find((u) => u.id === openLedgerUserId) || prev.user;
+      const liveTxs = sortNewest(allTransactions.filter((t) => t.userId === openLedgerUserId));
+      const liveDeps = sortNewest(allDeposits.filter((d) => d.userId === openLedgerUserId));
+      const liveWths = sortNewest(allWithdrawals.filter((w) => w.userId === openLedgerUserId));
+      const liveOrds = sortNewest(allOrders.filter((o) => o.userId === openLedgerUserId && !o.sellerId));
+      return {
+        ...prev,
+        user: liveUser,
+        transactions: liveTxs.length > 0 || allTransactions.length > 0 ? liveTxs : prev.transactions,
+        deposits: liveDeps.length > 0 || allDeposits.length > 0 ? liveDeps : prev.deposits,
+        withdrawals: liveWths.length > 0 || allWithdrawals.length > 0 ? liveWths : prev.withdrawals,
+        orders: liveOrds.length > 0 || allOrders.length > 0 ? liveOrds : prev.orders
+      };
+    });
+  }, [openLedgerUserId, allUsers, allDeposits, allWithdrawals, allOrders, allTransactions]);
 
   // Ban dialog state
   const [banUserTarget, setBanUserTarget] = useState<User | null>(null);

@@ -248,6 +248,28 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidTransactionRecord(data, txId) {
+      return data.keys().hasAll(['id', 'uid', 'cegUserId', 'type', 'amount', 'balanceAfter', 'description', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'cegUserId', 'type', 'amount', 'balanceAfter',
+          'description', 'status', 'referenceId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == txId &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.cegUserId is string && data.cegUserId.size() >= 3 && data.cegUserId.size() <= 32 &&
+        data.cegUserId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.type in ['deposit', 'withdrawal', 'purchase', 'referral_commission', 'reward_claim', 'daily_checkin', 'seller_payout', 'refund'] &&
+        data.amount is number && data.amount >= -1000000 && data.amount <= 1000000 &&
+        data.balanceAfter is number && data.balanceAfter >= 0 && data.balanceAfter <= 10000000 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+        data.status in ['completed', 'pending', 'failed', 'rejected'] &&
+        (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Boot connectivity probe document (non-PII sentinel)
     match /test/connection {
       allow get: if true;
@@ -504,6 +526,37 @@ service cloud.firestore {
           )
         );
       allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // Real-Time Synchronized Transaction Ledger (Owner can create pending/debit entries; Admin settles updates)
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && ((isVerifiedUser() && existing().uid == request.auth.uid) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && existing().uid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(txId) &&
+        isValidTransactionRecord(incoming(), txId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().uid == request.auth.uid &&
+            (
+              (incoming().type in ['deposit', 'withdrawal'] && incoming().status == 'pending') ||
+              (incoming().type == 'purchase' && incoming().status == 'completed' && incoming().amount <= 0)
+            )
+          )
+        );
+      allow update: if isAdmin() &&
+        isValidId(txId) &&
+        isValidTransactionRecord(incoming(), txId) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().cegUserId == existing().cegUserId &&
+        incoming().type == existing().type &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(txId);
     }
   }
 }

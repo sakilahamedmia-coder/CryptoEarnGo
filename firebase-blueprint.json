@@ -495,6 +495,68 @@
         }
       },
       "required": ["uid", "cegUserId", "balance", "totalDeposited", "totalWithdrawn", "totalEarned", "stateSeq", "updatedAt"]
+    },
+    "TransactionRecord": {
+      "title": "TransactionRecord",
+      "description": "Immutable financial audit ledger entry synchronized between users and admins.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cegUserId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "deposit",
+            "withdrawal",
+            "purchase",
+            "referral_commission",
+            "reward_claim",
+            "daily_checkin",
+            "seller_payout",
+            "refund"
+          ]
+        },
+        "amount": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "pending", "failed", "rejected"]
+        },
+        "referenceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "cegUserId", "type", "amount", "balanceAfter", "description", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -541,6 +603,10 @@
     "/user_wallets/{uid}": {
       "schema": { "$ref": "#/entities/UserWallet" },
       "description": "Real-time synchronized user wallet balances and verified state tokens"
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/TransactionRecord" },
+      "description": "Real-time synchronized transaction ledger across users and Admin Panel"
     }
   }
 }

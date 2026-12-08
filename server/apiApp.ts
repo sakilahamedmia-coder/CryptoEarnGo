@@ -185,24 +185,33 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         flushed = true;
         try {
           await db.flushNow();
-        } catch (err) {
-          console.error('[API Serverless Flush Error]:', err);
+        } catch (err: any) {
+          console.error('[API Serverless Flush Error]:', err?.message || err);
         }
       };
 
       (res as any).json = (body?: any) => {
+        if (res.headersSent) return res;
+        if (flushed) {
+          return origJson(body);
+        }
         void ensureFlushed().finally(() => {
-          origJson(body);
+          if (!res.headersSent) {
+            origJson(body);
+          }
         });
         return res;
       };
 
       (res as any).send = (body?: any) => {
+        if (res.headersSent) return res;
         if (flushed) {
           return origSend(body);
         }
         void ensureFlushed().finally(() => {
-          origSend(body);
+          if (!res.headersSent) {
+            origSend(body);
+          }
         });
         return res;
       };
@@ -221,22 +230,29 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    res.write(
-      `event: connected\ndata: ${JSON.stringify({ message: 'Connected to Crypto Earn Go Realtime Stream' })}\n\n`
-    );
+    try {
+      res.write(
+        `event: connected\ndata: ${JSON.stringify({ message: 'Connected to Crypto Earn Go Realtime Stream' })}\n\n`
+      );
+    } catch (err: any) {
+      console.error('[SSE] Initial write failed:', err?.message || err);
+    }
 
     const unsubscribe = db.subscribeSSE((event, data) => {
       try {
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      } catch {
+      } catch (err: any) {
+        console.error('[SSE] Write error / dropping client:', err?.message || err);
         unsubscribe();
       }
     });
+    console.log(`[SSE] Client connected (active=${db.getSseClientsCount()})`);
 
     const keepAlive = setInterval(() => {
       try {
         res.write(': keepalive\n\n');
-      } catch {
+      } catch (err: any) {
+        console.error('[SSE] Keepalive write error / dropping client:', err?.message || err);
         clearInterval(keepAlive);
         unsubscribe();
       }
@@ -245,6 +261,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
     req.on('close', () => {
       clearInterval(keepAlive);
       unsubscribe();
+      console.log(`[SSE] Client disconnected (active=${db.getSseClientsCount()})`);
     });
   });
 
@@ -439,6 +456,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
       res.json({ success: true, user, userSessionToken: db.issueUserSessionToken(user) });
     } catch (err: any) {
+      console.error('[API Error] POST /api/auth/register:', err?.message || err);
       res.status(400).json({ error: err.message || 'Registration failed' });
     }
   });
@@ -478,6 +496,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       db.touchUserLogin(user.id);
       res.json({ success: true, user, userSessionToken: db.issueUserSessionToken(user) });
     } catch (err: any) {
+      console.error('[API Error] POST /api/auth/login:', err?.message || err);
       res.status(400).json({ error: err.message || 'Login failed' });
     }
   });
@@ -530,6 +549,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
 
       res.json({ success: true, user, userSessionToken: db.issueUserSessionToken(user) });
     } catch (err: any) {
+      console.error('[API Error] POST /api/auth/google:', err?.message || err);
       res.status(400).json({ error: err.message || 'Google Sign-In failed' });
     }
   });
@@ -553,6 +573,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         res.status(401).json({ error: 'Invalid admin email or password!' });
       }
     } catch (err: any) {
+      console.error('[API Error] POST /api/auth/admin-login:', err?.message || err);
       res.status(403).json({
         error: err.message || 'Only verified accounts can access the Admin Panel.'
       });
@@ -868,6 +889,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
           : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/products/buy:', err?.message || err);
       res.status(400).json({ error: err.message || 'Purchase failed' });
     }
   });
@@ -893,6 +915,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
           : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/orders/:orderId/claim:', err?.message || err);
       res.status(400).json({ error: err.message || 'Product daily claim failed' });
     }
   });
@@ -1055,6 +1078,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       res.json({ orders });
     } catch (err: any) {
       const msg = err?.message || 'Could not load seller orders';
+      console.error('[API Error] GET /api/seller/orders/:sellerId:', msg);
       const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
       res.status(status).json({ error: msg });
     }
@@ -1077,6 +1101,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       res.json({ success: true, product });
     } catch (err: any) {
       const msg = err?.message || 'Could not create seller product';
+      console.error('[API Error] POST /api/seller/products:', msg);
       const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
       res.status(status).json({ error: msg });
     }
@@ -1090,6 +1115,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       res.json({ success: true, product });
     } catch (err: any) {
       const msg = err?.message || 'Could not update seller product';
+      console.error('[API Error] PUT /api/seller/products/:id:', msg);
       const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
       res.status(status).json({ error: msg });
     }
@@ -1102,6 +1128,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       res.json({ success: deleted });
     } catch (err: any) {
       const msg = err?.message || 'Could not delete seller product';
+      console.error('[API Error] DELETE /api/seller/products/:id:', msg);
       const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
       res.status(status).json({ error: msg });
     }
@@ -1123,6 +1150,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       });
     } catch (err: any) {
       const msg = err?.message || 'Could not process seller order action';
+      console.error('[API Error] POST /api/seller/orders/:orderId/action:', msg);
       const status = msg.includes('V-Badge') || msg.includes('Unauthorized') ? 403 : 400;
       res.status(status).json({ error: msg });
     }
@@ -1148,14 +1176,17 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const networkStr = typeof network === 'string' && network.trim() ? network.trim() : undefined;
       const deposit = db.submitDeposit(userId, numAmount, txHash, networkStr);
       const updatedUser = db.getUserById(deposit.userId);
+      const txs = db.getTransactionsByReferenceId(deposit.id);
       res.json({
         success: true,
         deposit,
+        ...(txs[0] ? { transaction: txs[0], transactions: txs } : {}),
         ...(updatedUser
           ? { user: updatedUser, userSessionToken: db.issueUserSessionToken(updatedUser) }
           : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/deposits/submit:', err?.message || err);
       res.status(400).json({ error: err.message || 'Deposit submission failed' });
     }
   });
@@ -1180,14 +1211,17 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const methodStr = typeof methodId === 'string' && methodId.trim() ? methodId.trim() : undefined;
       const withdrawal = db.submitWithdrawal(userId, numAmount, toAddress, methodStr);
       const updatedUser = db.getUserById(withdrawal.userId);
+      const txs = db.getTransactionsByReferenceId(withdrawal.id);
       res.json({
         success: true,
         withdrawal,
+        ...(txs[0] ? { transaction: txs[0], transactions: txs } : {}),
         ...(updatedUser
           ? { user: updatedUser, userSessionToken: db.issueUserSessionToken(updatedUser) }
           : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/withdrawals/submit:', err?.message || err);
       res.status(400).json({ error: err.message || 'Withdrawal submission failed' });
     }
   });
@@ -1221,6 +1255,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
           : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/daily-claim:', err?.message || err);
       res.status(400).json({ error: err.message || 'Daily claim failed' });
     }
   });
@@ -1245,6 +1280,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
           : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/rewards/claim:', err?.message || err);
       res.status(400).json({ error: err.message || 'Claim failed' });
     }
   });
@@ -1304,6 +1340,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         tracking: stats
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/referrals/apply:', err?.message || err);
       res.status(400).json({ error: err?.message || 'Unable to apply referral code.' });
     }
   });
@@ -1354,6 +1391,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         message: 'Admin password updated successfully!'
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/change-password:', err?.message || err);
       res.status(400).json({ error: err.message || 'Failed to change admin password' });
     }
   });
@@ -1372,6 +1410,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const user = db.updateUserStatus(req.params.userId, status, reason);
       res.json({ success: true, user });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/users/:userId/status:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1382,6 +1421,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const user = db.toggleUserVerified(req.params.userId, Boolean(isVerified));
       res.json({ success: true, user });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/users/:userId/verify:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1399,6 +1439,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       });
       res.json({ success: true, user });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/users/create-verified:', err?.message || err);
       res.status(400).json({ error: err.message || 'Failed to create verified user account' });
     }
   });
@@ -1416,6 +1457,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       }
       res.json({ success: true, ...result, ...(refreshedToken ? { adminToken: refreshedToken } : {}) });
     } catch (err: any) {
+      console.error('[API Error] PUT /api/admin/users/:userId/id:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1451,6 +1493,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       });
       res.json({ success: true, product });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/products:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1460,6 +1503,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const product = db.updateProduct(req.params.id, req.body || {});
       res.json({ success: true, product });
     } catch (err: any) {
+      console.error('[API Error] PUT /api/admin/products/:id:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1469,6 +1513,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const deleted = db.deleteProduct(req.params.id);
       res.json({ success: deleted });
     } catch (err: any) {
+      console.error('[API Error] DELETE /api/admin/products/:id:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1478,6 +1523,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const deleted = db.deleteProductComment(req.params.commentId);
       res.json({ success: deleted });
     } catch (err: any) {
+      console.error('[API Error] DELETE /api/admin/product-comments/:commentId:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1503,6 +1549,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         ...(result.buyer ? { targetUserSessionToken: db.issueUserSessionToken(result.buyer) } : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/orders/:id/action:', err?.message || err);
       res.status(400).json({ error: err?.message || 'Could not update order status' });
     }
   });
@@ -1519,21 +1566,26 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       }
       const deposit = db.approveDeposit(req.params.id, notes);
       const affectedUser = db.getUserById(deposit.userId);
+      const txs = db.getTransactionsByReferenceId(deposit.id);
       res.json({
         success: true,
         deposit,
+        ...(txs[0] ? { transaction: txs[0], transactions: txs } : {}),
         user: affectedUser,
         ...(affectedUser ? { targetUserSessionToken: db.issueUserSessionToken(affectedUser) } : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/deposits/:id/approve:', err?.message || err);
       const existing = db.getDepositById(req.params.id);
       if (existing && existing.status !== 'pending') {
         const existingUser = db.getUserById(existing.userId);
+        const txs = db.getTransactionsByReferenceId(existing.id);
         return res.status(409).json({
           error: err?.message || `Deposit is already ${existing.status}`,
           alreadyProcessed: true,
           currentStatus: existing.status,
           deposit: existing,
+          ...(txs[0] ? { transaction: txs[0], transactions: txs } : {}),
           user: existingUser,
           ...(existingUser ? { targetUserSessionToken: db.issueUserSessionToken(existingUser) } : {})
         });
@@ -1550,21 +1602,26 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       }
       const deposit = db.rejectDeposit(req.params.id, reason);
       const affectedUser = db.getUserById(deposit.userId);
+      const txs = db.getTransactionsByReferenceId(deposit.id);
       res.json({
         success: true,
         deposit,
+        ...(txs[0] ? { transaction: txs[0], transactions: txs } : {}),
         user: affectedUser,
         ...(affectedUser ? { targetUserSessionToken: db.issueUserSessionToken(affectedUser) } : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/deposits/:id/reject:', err?.message || err);
       const existing = db.getDepositById(req.params.id);
       if (existing && existing.status !== 'pending') {
         const existingUser = db.getUserById(existing.userId);
+        const txs = db.getTransactionsByReferenceId(existing.id);
         return res.status(409).json({
           error: err?.message || `Deposit is already ${existing.status}`,
           alreadyProcessed: true,
           currentStatus: existing.status,
           deposit: existing,
+          ...(txs[0] ? { transaction: txs[0], transactions: txs } : {}),
           user: existingUser,
           ...(existingUser ? { targetUserSessionToken: db.issueUserSessionToken(existingUser) } : {})
         });
@@ -1585,21 +1642,26 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       }
       const withdrawal = db.approveWithdrawal(req.params.id, txHash, notes);
       const affectedUser = db.getUserById(withdrawal.userId);
+      const txs = db.getTransactionsByReferenceId(withdrawal.id);
       res.json({
         success: true,
         withdrawal,
+        ...(txs[0] ? { transaction: txs[0], transactions: txs } : {}),
         user: affectedUser,
         ...(affectedUser ? { targetUserSessionToken: db.issueUserSessionToken(affectedUser) } : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/withdrawals/:id/approve:', err?.message || err);
       const existing = db.getWithdrawalById(req.params.id);
       if (existing && existing.status !== 'pending') {
         const existingUser = db.getUserById(existing.userId);
+        const txs = db.getTransactionsByReferenceId(existing.id);
         return res.status(409).json({
           error: err?.message || `Withdrawal is already ${existing.status}`,
           alreadyProcessed: true,
           currentStatus: existing.status,
           withdrawal: existing,
+          ...(txs[0] ? { transaction: txs[0], transactions: txs } : {}),
           user: existingUser,
           ...(existingUser ? { targetUserSessionToken: db.issueUserSessionToken(existingUser) } : {})
         });
@@ -1616,21 +1678,28 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       }
       const withdrawal = db.rejectWithdrawal(req.params.id, reason);
       const affectedUser = db.getUserById(withdrawal.userId);
+      const txs = db.getTransactionsByReferenceId(withdrawal.id);
+      const primaryTx = txs.find((t) => t.type === 'refund') || txs[0];
       res.json({
         success: true,
         withdrawal,
+        ...(primaryTx ? { transaction: primaryTx, transactions: txs } : {}),
         user: affectedUser,
         ...(affectedUser ? { targetUserSessionToken: db.issueUserSessionToken(affectedUser) } : {})
       });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/withdrawals/:id/reject:', err?.message || err);
       const existing = db.getWithdrawalById(req.params.id);
       if (existing && existing.status !== 'pending') {
         const existingUser = db.getUserById(existing.userId);
+        const txs = db.getTransactionsByReferenceId(existing.id);
+        const primaryTx = txs.find((t) => t.type === 'refund') || txs[0];
         return res.status(409).json({
           error: err?.message || `Withdrawal is already ${existing.status}`,
           alreadyProcessed: true,
           currentStatus: existing.status,
           withdrawal: existing,
+          ...(primaryTx ? { transaction: primaryTx, transactions: txs } : {}),
           user: existingUser,
           ...(existingUser ? { targetUserSessionToken: db.issueUserSessionToken(existingUser) } : {})
         });
@@ -1652,6 +1721,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const updated = db.updateSettings(req.body);
       res.json({ success: true, settings: updated });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/settings:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1661,6 +1731,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const settings = db.addDepositMarket(req.body || {});
       res.json({ success: true, settings });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/deposit-markets:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1670,6 +1741,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const settings = db.updateDepositMarket(req.params.id, req.body || {});
       res.json({ success: true, settings });
     } catch (err: any) {
+      console.error('[API Error] PUT /api/admin/deposit-markets/:id:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1679,6 +1751,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const settings = db.deleteDepositMarket(req.params.id);
       res.json({ success: true, settings });
     } catch (err: any) {
+      console.error('[API Error] DELETE /api/admin/deposit-markets/:id:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1688,6 +1761,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const settings = db.updateWithdrawalMethod(req.params.id, req.body || {});
       res.json({ success: true, settings });
     } catch (err: any) {
+      console.error('[API Error] PUT /api/admin/withdrawal-methods/:id:', err?.message || err);
       res.status(400).json({ error: err.message });
     }
   });
@@ -1704,6 +1778,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const banners = db.updateBanners(req.body.banners);
       res.json({ success: true, banners });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/banners:', err?.message || err);
       res.status(400).json({ error: err?.message || 'Failed to update banners' });
     }
   });
@@ -1720,6 +1795,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const videos = db.updateVideoBanners(req.body.videos);
       res.json({ success: true, videos });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/videos:', err?.message || err);
       res.status(400).json({ error: err?.message || 'Failed to update video banners' });
     }
   });
@@ -1747,6 +1823,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
         apk: { exists: false, runtime: 'serverless' }
       });
     } catch (err: any) {
+      console.error('[API Error] GET /api/admin/apk/info:', err?.message || err);
       res.status(500).json({ error: err.message || 'Could not inspect APK status' });
     }
   });
@@ -1761,6 +1838,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       const apk = hooks.syncApk(PROJECT_ROOT);
       res.json({ success: true, apk });
     } catch (err: any) {
+      console.error('[API Error] POST /api/admin/apk/sync:', err?.message || err);
       res.status(500).json({ error: err.message || 'APK sync failed' });
     }
   });

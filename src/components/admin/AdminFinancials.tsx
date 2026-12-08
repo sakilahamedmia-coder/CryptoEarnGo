@@ -6,7 +6,8 @@ import {
   WithdrawalMethodConfig,
   PaymentMethodBadge,
   DepositRequest,
-  WithdrawalRequest
+  WithdrawalRequest,
+  Transaction
 } from '../../types';
 import {
   CreditCard,
@@ -34,7 +35,8 @@ import {
   Mail,
   ZoomIn,
   CheckCircle,
-  XCircle
+  XCircle,
+  Activity
 } from 'lucide-react';
 import { DepositMarketLogo, DEPOSIT_LOGO_PRESETS } from '../DepositMarketLogo';
 import { PaymentMethodSvg } from '../PaymentMethodLogos';
@@ -326,7 +328,7 @@ function getExplorerUrl(networkName: string | undefined, txHash: string): string
 }
 
 interface AdminFinancialsProps {
-  initialTab?: 'deposits' | 'withdrawals' | 'orders' | 'settings';
+  initialTab?: 'deposits' | 'withdrawals' | 'orders' | 'transactions' | 'settings';
   tabTrigger?: number;
   ordersOnly?: boolean;
 }
@@ -340,6 +342,7 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
     allDeposits,
     allWithdrawals,
     allOrders,
+    allTransactions,
     allUsers,
     products,
     settings,
@@ -356,7 +359,7 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
     addToast
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'deposits' | 'withdrawals' | 'orders' | 'settings'>(
+  const [activeTab, setActiveTab] = useState<'deposits' | 'withdrawals' | 'orders' | 'transactions' | 'settings'>(
     ordersOnly ? 'orders' : initialTab || 'deposits'
   );
 
@@ -422,6 +425,9 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | 'completed' | 'processing' | 'cancelled'>('all');
   const [orderPaymentFilter, setOrderPaymentFilter] = useState<'all' | 'full' | 'delivery_only'>('all');
+  const [txSearch, setTxSearch] = useState('');
+  const [txTypeFilter, setTxTypeFilter] = useState<'all' | Transaction['type']>('all');
+  const [txStatusFilter, setTxStatusFilter] = useState<'all' | Transaction['status']>('all');
   const [copiedOrderKey, setCopiedOrderKey] = useState<string | null>(null);
   const [processingOrderId, setProcessingOrderId] = useState<string | null>(null);
   const [previewOrderImage, setPreviewOrderImage] = useState<{
@@ -840,6 +846,18 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
             >
               <ShoppingBag className="w-3.5 h-3.5" />
               <span>Orders ({allOrders.length})</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('transactions')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 ${
+                activeTab === 'transactions'
+                  ? 'bg-purple-500 text-white shadow-md'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>Transactions ({allTransactions.length})</span>
             </button>
 
             <button
@@ -2496,6 +2514,201 @@ export const AdminFinancials: React.FC<AdminFinancialsProps> = ({
                             </div>
                           </div>
                         )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 3B. LIVE TRANSACTIONS LEDGER */}
+      {activeTab === 'transactions' && (() => {
+        const userMap = new Map(allUsers.map((u) => [u.id, u]));
+        const bdtRate = Math.max(1, Number(settings?.bdtExchangeRate || 120));
+        const term = txSearch.trim().toLowerCase();
+        const filteredTxs = allTransactions.filter((tx) => {
+          const owner = userMap.get(tx.userId);
+          const matchesType = txTypeFilter === 'all' || tx.type === txTypeFilter;
+          const matchesStatus = txStatusFilter === 'all' || tx.status === txStatusFilter;
+          const matchesTerm =
+            !term ||
+            tx.id.toLowerCase().includes(term) ||
+            tx.userId.toLowerCase().includes(term) ||
+            String(owner?.name || '').toLowerCase().includes(term) ||
+            String(tx.referenceId || '').toLowerCase().includes(term) ||
+            String(tx.description || '').toLowerCase().includes(term);
+          return matchesType && matchesStatus && matchesTerm;
+        });
+
+        const txTypeBadgeClass = (type: Transaction['type']) => {
+          switch (type) {
+            case 'deposit':
+              return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+            case 'withdrawal':
+              return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+            case 'purchase':
+              return 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30';
+            case 'refund':
+              return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+            case 'referral_commission':
+            case 'reward_claim':
+            case 'daily_checkin':
+            case 'seller_payout':
+              return 'bg-purple-500/15 text-purple-300 border-purple-500/30';
+            default:
+              return 'bg-slate-800 text-slate-300 border-slate-700';
+          }
+        };
+
+        return (
+          <div className="space-y-4">
+            <div className="bg-slate-900 border border-purple-500/30 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xl">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-800 pb-3.5">
+                <div className="flex items-center space-x-2">
+                  <Activity className="w-4 h-4 text-purple-400" />
+                  <h2 className="text-xs font-black text-white uppercase tracking-wider">
+                    Live All-User Transaction Ledger ({filteredTxs.length})
+                  </h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={txSearch}
+                      onChange={(e) => setTxSearch(e.target.value)}
+                      placeholder="Search Tx ID, User ID, Ref ID..."
+                      className="pl-8 pr-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-500 w-56"
+                    />
+                  </div>
+                  <select
+                    value={txTypeFilter}
+                    onChange={(e) => setTxTypeFilter(e.target.value as any)}
+                    className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="all">All Types</option>
+                    <option value="deposit">Deposit</option>
+                    <option value="withdrawal">Withdrawal</option>
+                    <option value="purchase">Purchase</option>
+                    <option value="refund">Refund</option>
+                    <option value="reward_claim">Reward Claim</option>
+                    <option value="daily_checkin">Daily Check-in</option>
+                    <option value="referral_commission">Referral Commission</option>
+                    <option value="seller_payout">Seller Payout</option>
+                  </select>
+                  <select
+                    value={txStatusFilter}
+                    onChange={(e) => setTxStatusFilter(e.target.value as any)}
+                    className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="completed">Completed</option>
+                    <option value="pending">Pending</option>
+                    <option value="rejected">Rejected</option>
+                    <option value="failed">Failed</option>
+                  </select>
+                </div>
+              </div>
+
+              {filteredTxs.length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-500">
+                  No transactions match the current filter.
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
+                  {filteredTxs.map((tx) => {
+                    const owner = userMap.get(tx.userId);
+                    const isPositive = tx.amount >= 0;
+                    const amtAbs = Math.abs(Number(tx.amount || 0));
+                    const bdtVal = Math.round(amtAbs * bdtRate);
+                    const isCopied = copiedAddressKey === `tx-id-${tx.id}`;
+                    return (
+                      <div
+                        key={tx.id}
+                        className="rounded-xl bg-slate-950 border border-slate-800/90 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center flex-wrap gap-1.5">
+                            <span
+                              className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-md border ${txTypeBadgeClass(tx.type)}`}
+                            >
+                              {tx.type.replace(/_/g, ' ')}
+                            </span>
+                            <span
+                              className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
+                                tx.status === 'completed'
+                                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                  : tx.status === 'pending'
+                                    ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                                    : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                              }`}
+                            >
+                              {tx.status}
+                            </span>
+                            <span className="font-bold text-white truncate">
+                              {owner?.name || 'User'}
+                            </span>
+                            <span className="font-mono text-[11px] text-cyan-400">
+                              ({tx.userId})
+                            </span>
+                          </div>
+
+                          <p className="text-slate-300 text-xs leading-snug break-words">
+                            {tx.description}
+                          </p>
+
+                          <div className="flex items-center flex-wrap gap-3 text-[11px] text-slate-500">
+                            <span className="font-mono">{tx.id}</span>
+                            {tx.referenceId && (
+                              <span className="font-mono text-slate-400">
+                                Ref: {tx.referenceId}
+                              </span>
+                            )}
+                            <span>{new Date(tx.createdAt).toLocaleString()}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                          <div className="text-right">
+                            <div
+                              className={`text-sm font-black tabular-nums ${
+                                isPositive ? 'text-emerald-400' : 'text-rose-400'
+                              }`}
+                            >
+                              {isPositive ? '+' : '-'}${amtAbs.toFixed(2)} USDT
+                            </div>
+                            <div className="text-[11px] text-slate-400 tabular-nums">
+                              ≈ ৳{bdtVal.toLocaleString()} BDT · Bal ${Number(tx.balanceAfter || 0).toFixed(2)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await copyTextReliably(tx.id);
+                              if (ok) {
+                                setCopiedAddressKey(`tx-id-${tx.id}`);
+                                addToast(`Copied ${tx.id}`, 'success');
+                                setTimeout(() => setCopiedAddressKey(null), 1800);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-300 flex items-center space-x-1"
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-400" />
+                                <span className="text-emerald-400">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copy ID</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

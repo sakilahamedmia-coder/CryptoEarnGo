@@ -1430,6 +1430,10 @@ class DatabaseManager {
     user.stateAt = Math.max(Date.now(), prevAt + 1);
   }
 
+  public getSseClientsCount(): number {
+    return this.sseClients.size;
+  }
+
   public getStorageDiagnostics() {
     const cfg = resolveCloudDbConfig();
     return {
@@ -1445,6 +1449,11 @@ class DatabaseManager {
       usingTmpFallback: RESOLVED_DB_PATHS.usingTmpFallback,
       writable: true,
       usersCount: this.data.users.length,
+      transactionsCount: this.data.transactions.length,
+      depositsCount: this.data.deposits.length,
+      withdrawalsCount: this.data.withdrawals.length,
+      ordersCount: this.data.orders.length,
+      sseClientsCount: this.sseClients.size,
       lastCloudSyncAt: this.lastCloudSyncAt ? new Date(this.lastCloudSyncAt).toISOString() : null,
       lastPersistError: this.lastPersistError
     };
@@ -1521,11 +1530,24 @@ class DatabaseManager {
     };
   }
 
+  private emitTransactionEvent(
+    event: 'transaction_created' | 'transaction_updated',
+    transaction: Transaction | undefined,
+    user?: User
+  ) {
+    if (!transaction) return;
+    this.broadcast(event, {
+      transaction,
+      ...(user ? { user } : {})
+    });
+  }
+
   public broadcast(event: string, payload: any) {
     for (const client of this.sseClients) {
       try {
         client(event, payload);
-      } catch (e) {
+      } catch (e: any) {
+        console.error('[SSE Broadcast Client Error]:', event, e?.message || e);
         this.sseClients.delete(client);
       }
     }
@@ -3080,7 +3102,7 @@ class DatabaseManager {
       quantity?: number;
       selectedOptions?: Record<string, string>;
     }
-  ): { order: Order; updatedBalance: number } {
+  ): { order: Order; updatedBalance: number; transaction: Transaction } {
     const user = this.getUserById(userId);
     if (!user) throw new Error('User not found');
     if (user.status !== 'active') throw new Error(`Account is ${user.status}. Purchases are disabled.`);
@@ -3223,8 +3245,9 @@ class DatabaseManager {
         ? `User ${user.name} (${user.id}) ordered seller product "${product.title}" ×${quantity} from ${product.sellerName} (${product.sellerId}) — $${paidNow.toFixed(2)} USDT held in escrow`
         : `User ${user.name} (${user.id}) ordered "${product.title}" ×${quantity}${optSummary} (${paymentMode}, paid $${paidNow.toFixed(2)} USDT, delivery to ${shippingInfo.city}, ${shippingInfo.phone})`
     );
-    this.broadcast('order_created', { order, user, product });
-    return { order, updatedBalance: user.balance };
+    this.broadcast('order_created', { order, user, product, transaction: purchaseTx });
+    this.emitTransactionEvent('transaction_created', purchaseTx, user);
+    return { order, updatedBalance: user.balance, transaction: purchaseTx };
   }
 
   private attachOrderProductImage(o: Order): Order {
@@ -3252,7 +3275,7 @@ class DatabaseManager {
     sellerId: string,
     orderId: string,
     action: 'complete' | 'cancel'
-  ): { order: Order; seller: User; buyer?: User } {
+  ): { order: Order; seller: User; buyer?: User; transaction?: Transaction } {
     const seller = this.requireVerifiedSeller(sellerId);
     const order = this.data.orders.find((o) => o.id === orderId);
     if (!order) {
@@ -3277,10 +3300,11 @@ class DatabaseManager {
       order.escrowStatus = 'released';
       order.settledAt = nowIso;
 
+      let payoutTx: Transaction | undefined;
       if (settlementAmount > 0) {
         seller.balance = Number((seller.balance + settlementAmount).toFixed(2));
         seller.totalEarned = Number((seller.totalEarned + settlementAmount).toFixed(2));
-        const payoutTx: Transaction = {
+        payoutTx = {
           id: this.makeUniqueId('tx-sell'),
           userId: seller.id,
           type: 'seller_payout',
@@ -3310,9 +3334,11 @@ class DatabaseManager {
         action: 'complete',
         order,
         seller,
-        buyerId: order.userId
+        buyerId: order.userId,
+        ...(payoutTx ? { transaction: payoutTx } : {})
       });
-      return { order, seller, buyer };
+      this.emitTransactionEvent('transaction_created', payoutTx, seller);
+      return { order, seller, buyer, ...(payoutTx ? { transaction: payoutTx } : {}) };
     }
 
     // Cancel & Refund full paid amount to Buyer + restore stock
@@ -3325,10 +3351,11 @@ class DatabaseManager {
       product.stock += Math.max(1, Math.floor(Number(order.quantity || 1)));
     }
 
+    let refundTx: Transaction | undefined;
     if (buyer && settlementAmount > 0) {
       buyer.balance = Number((buyer.balance + settlementAmount).toFixed(2));
       this.touchUserState(buyer);
-      const refundTx: Transaction = {
+      refundTx = {
         id: this.makeUniqueId('tx-refnd'),
         userId: buyer.id,
         type: 'refund',
@@ -3352,9 +3379,11 @@ class DatabaseManager {
       order,
       seller,
       buyer,
-      buyerId: order.userId
+      buyerId: order.userId,
+      ...(refundTx ? { transaction: refundTx } : {})
     });
-    return { order, seller, buyer };
+    this.emitTransactionEvent('transaction_created', refundTx, buyer);
+    return { order, seller, buyer, ...(refundTx ? { transaction: refundTx } : {}) };
   }
 
   public getAllOrders(): Order[] {
@@ -3369,7 +3398,7 @@ class DatabaseManager {
     orderId: string,
     action: 'complete' | 'cancel',
     reason?: string
-  ): { order: Order; buyer?: User } {
+  ): { order: Order; buyer?: User; transaction?: Transaction } {
     const order = this.data.orders.find((o) => o.id === orderId);
     if (!order) {
       throw new Error('Order not found.');
@@ -3396,6 +3425,7 @@ class DatabaseManager {
       order.settledAt = nowIso;
 
       let commissionReferrer: User | undefined;
+      let commissionTx: Transaction | undefined;
       if (buyer && settlementAmount > 0 && buyer.referredBy) {
         const alreadyCommissioned = this.data.transactions.some(
           (t) => t.type === 'referral_commission' && t.referenceId === order.id
@@ -3411,7 +3441,7 @@ class DatabaseManager {
               referrer.referralEarnings = Number((referrer.referralEarnings + commission).toFixed(2));
               commissionReferrer = referrer;
               this.touchUserState(referrer);
-              this.data.transactions.unshift({
+              commissionTx = {
                 id: this.makeUniqueId('tx-ref'),
                 userId: referrer.id,
                 type: 'referral_commission',
@@ -3421,7 +3451,8 @@ class DatabaseManager {
                 status: 'completed',
                 referenceId: order.id,
                 createdAt: nowIso
-              });
+              };
+              this.data.transactions.unshift(commissionTx);
               this.upsertReferralRecord(referrer, buyer, {
                 commissionEarned: commission,
                 isQualified: true,
@@ -3452,9 +3483,11 @@ class DatabaseManager {
         action: 'complete',
         order: enriched,
         buyer,
-        buyerId: order.userId
+        buyerId: order.userId,
+        ...(commissionTx ? { transaction: commissionTx } : {})
       });
-      return { order: enriched, buyer };
+      this.emitTransactionEvent('transaction_created', commissionTx, commissionReferrer);
+      return { order: enriched, buyer, ...(commissionTx ? { transaction: commissionTx } : {}) };
     }
 
     // Cancel & Refund to buyer wallet + restore product stock
@@ -3469,10 +3502,11 @@ class DatabaseManager {
       product.stock += Math.max(1, Math.floor(Number(order.quantity || 1)));
     }
 
+    let refundTx: Transaction | undefined;
     if (buyer && settlementAmount > 0 && !alreadyRefunded) {
       buyer.balance = Number((buyer.balance + settlementAmount).toFixed(2));
       this.touchUserState(buyer);
-      this.data.transactions.unshift({
+      refundTx = {
         id: this.makeUniqueId('tx-refnd'),
         userId: buyer.id,
         type: 'refund',
@@ -3484,7 +3518,8 @@ class DatabaseManager {
         status: 'completed',
         referenceId: order.id,
         createdAt: nowIso
-      });
+      };
+      this.data.transactions.unshift(refundTx);
     }
 
     const enriched = this.attachOrderProductImage(order);
@@ -3497,9 +3532,11 @@ class DatabaseManager {
       action: 'cancel',
       order: enriched,
       buyer,
-      buyerId: order.userId
+      buyerId: order.userId,
+      ...(refundTx ? { transaction: refundTx } : {})
     });
-    return { order: enriched, buyer };
+    this.emitTransactionEvent('transaction_created', refundTx, buyer);
+    return { order: enriched, buyer, ...(refundTx ? { transaction: refundTx } : {}) };
   }
 
   // --- DEPOSITS ---
@@ -3568,12 +3605,26 @@ class DatabaseManager {
 
     this.data.deposits.unshift(deposit);
 
+    const pendingDepTx: Transaction = {
+      id: this.makeUniqueId('tx-dep'),
+      userId: user.id,
+      type: 'deposit',
+      amount: deposit.amount,
+      balanceAfter: user.balance,
+      description: `Deposit Pending: $${deposit.amount} USDT (৳${amountBdt.toLocaleString()} BDT · ${netLabel})`,
+      status: 'pending',
+      referenceId: deposit.id,
+      createdAt: deposit.createdAt
+    };
+    this.data.transactions.unshift(pendingDepTx);
+
     this.save();
     this.logAudit(
       'DEPOSIT_SUBMITTED',
       `Deposit of $${amount} (৳${amountBdt.toLocaleString()} BDT) ${netLabel} submitted by ${user.name} (${user.id}). TxHash: ${txHash.slice(0, 10)}...`
     );
-    this.broadcast('deposit_submitted', deposit);
+    this.broadcast('deposit_submitted', { deposit, user, transaction: pendingDepTx });
+    this.emitTransactionEvent('transaction_created', pendingDepTx, user);
     return deposit;
   }
 
@@ -3597,26 +3648,39 @@ class DatabaseManager {
     user.balance = Number((user.balance + deposit.amount).toFixed(2));
     user.totalDeposited = Number((user.totalDeposited + deposit.amount).toFixed(2));
 
-    // Ledger record
-    const depositTx: Transaction = {
-      id: this.makeUniqueId('tx-dep'),
-      userId: user.id,
-      type: 'deposit',
-      amount: deposit.amount,
-      balanceAfter: user.balance,
-      description: `Deposit Approved: $${deposit.amount} USDT (৳${amountBdt.toLocaleString()} BDT · ${deposit.network || 'USDT BEP-20'})`,
-      status: 'completed',
-      referenceId: deposit.id,
-      createdAt: new Date().toISOString()
-    };
-    this.data.transactions.unshift(depositTx);
+    // Update pending deposit ledger record or create a new completed entry
+    let depositTx = this.data.transactions.find(
+      (t) => t.referenceId === deposit.id && t.type === 'deposit'
+    );
+    const txEvent: 'transaction_created' | 'transaction_updated' = depositTx
+      ? 'transaction_updated'
+      : 'transaction_created';
+    if (depositTx) {
+      depositTx.status = 'completed';
+      depositTx.balanceAfter = user.balance;
+      depositTx.description = `Deposit Approved: $${deposit.amount} USDT (৳${amountBdt.toLocaleString()} BDT · ${deposit.network || 'USDT BEP-20'})`;
+    } else {
+      depositTx = {
+        id: this.makeUniqueId('tx-dep'),
+        userId: user.id,
+        type: 'deposit',
+        amount: deposit.amount,
+        balanceAfter: user.balance,
+        description: `Deposit Approved: $${deposit.amount} USDT (৳${amountBdt.toLocaleString()} BDT · ${deposit.network || 'USDT BEP-20'})`,
+        status: 'completed',
+        referenceId: deposit.id,
+        createdAt: new Date().toISOString()
+      };
+      this.data.transactions.unshift(depositTx);
+    }
 
     this.syncUserVolumeVBadge(user);
     this.touchUserState(user);
 
     this.save();
     this.logAudit('DEPOSIT_APPROVED', `Admin approved deposit ${deposit.id} ($${deposit.amount} USDT) for ${user.name}`);
-    this.broadcast('deposit_updated', { deposit, user });
+    this.broadcast('deposit_updated', { deposit, user, transaction: depositTx });
+    this.emitTransactionEvent(txEvent, depositTx, user);
     this.emitSuccessfulTransaction(depositTx, user);
     return deposit;
   }
@@ -3626,13 +3690,43 @@ class DatabaseManager {
     if (!deposit) throw new Error('Deposit not found');
     if (deposit.status !== 'pending') throw new Error(`Deposit is already ${deposit.status}`);
 
+    const user = this.getUserById(deposit.userId);
     deposit.status = 'rejected';
     deposit.processedAt = new Date().toISOString();
     deposit.notes = reason || 'Rejected by Admin. Invalid transaction or amount mismatch.';
 
+    let depositTx = this.data.transactions.find(
+      (t) => t.referenceId === deposit.id && t.type === 'deposit'
+    );
+    const txEvent: 'transaction_created' | 'transaction_updated' = depositTx
+      ? 'transaction_updated'
+      : 'transaction_created';
+    if (depositTx) {
+      depositTx.status = 'rejected';
+      depositTx.balanceAfter = user ? user.balance : depositTx.balanceAfter;
+      depositTx.description = `Deposit Rejected: $${deposit.amount} USDT (${deposit.notes})`;
+    } else {
+      depositTx = {
+        id: this.makeUniqueId('tx-dep'),
+        userId: deposit.userId,
+        type: 'deposit',
+        amount: deposit.amount,
+        balanceAfter: user ? user.balance : 0,
+        description: `Deposit Rejected: $${deposit.amount} USDT (${deposit.notes})`,
+        status: 'rejected',
+        referenceId: deposit.id,
+        createdAt: deposit.processedAt
+      };
+      this.data.transactions.unshift(depositTx);
+    }
+    if (user) {
+      this.touchUserState(user);
+    }
+
     this.save();
     this.logAudit('DEPOSIT_REJECTED', `Admin rejected deposit ${deposit.id}. Reason: ${deposit.notes}`);
-    this.broadcast('deposit_updated', { deposit });
+    this.broadcast('deposit_updated', { deposit, ...(user ? { user } : {}), transaction: depositTx });
+    this.emitTransactionEvent(txEvent, depositTx, user);
     return deposit;
   }
 
@@ -3742,7 +3836,7 @@ class DatabaseManager {
 
     this.data.withdrawals.unshift(withdrawal);
 
-    this.data.transactions.unshift({
+    const wthTx: Transaction = {
       id: this.makeUniqueId('tx-wth'),
       userId: user.id,
       type: 'withdrawal',
@@ -3752,14 +3846,16 @@ class DatabaseManager {
       status: 'pending',
       referenceId: withdrawal.id,
       createdAt: new Date().toISOString()
-    });
+    };
+    this.data.transactions.unshift(wthTx);
 
     this.save();
     this.logAudit(
       'WITHDRAWAL_REQUESTED',
       `User ${user.name} (${user.id}) requested ৳${roundedBdt.toFixed(2)} BDT ($${usdtAmount.toFixed(2)} USDT) via ${selectedMethod.name} to ${cleanNumber}`
     );
-    this.broadcast('withdrawal_submitted', { withdrawal, user });
+    this.broadcast('withdrawal_submitted', { withdrawal, user, transaction: wthTx });
+    this.emitTransactionEvent('transaction_created', wthTx, user);
     return withdrawal;
   }
 
@@ -3797,7 +3893,10 @@ class DatabaseManager {
     user.totalWithdrawn = Number((user.totalWithdrawn + withdrawal.amount).toFixed(2));
 
     // Update corresponding transaction status to completed
-    let tx = this.data.transactions.find(t => t.referenceId === withdrawal.id);
+    let tx = this.data.transactions.find(t => t.referenceId === withdrawal.id && t.type === 'withdrawal');
+    const txEvent: 'transaction_created' | 'transaction_updated' = tx
+      ? 'transaction_updated'
+      : 'transaction_created';
     if (tx) {
       tx.status = 'completed';
     } else {
@@ -3820,7 +3919,8 @@ class DatabaseManager {
 
     this.save();
     this.logAudit('WITHDRAWAL_APPROVED', `Admin approved ${withdrawal.network} withdrawal ${withdrawal.id} ($${withdrawal.amount} USDT) for ${user.name}`);
-    this.broadcast('withdrawal_updated', { withdrawal, user });
+    this.broadcast('withdrawal_updated', { withdrawal, user, transaction: tx });
+    this.emitTransactionEvent(txEvent, tx, user);
     this.emitSuccessfulTransaction(tx, user);
     return withdrawal;
   }
@@ -3842,27 +3942,34 @@ class DatabaseManager {
     withdrawal.notes = reason || 'Rejected by Admin. Balance refunded.';
 
     // Update corresponding transaction status to rejected
-    const tx = this.data.transactions.find(t => t.referenceId === withdrawal.id);
+    const tx = this.data.transactions.find(t => t.referenceId === withdrawal.id && t.type === 'withdrawal');
     if (tx) {
       tx.status = 'rejected';
     }
 
     // Ledger refund entry
-    this.data.transactions.unshift({
+    const refundTx: Transaction = {
       id: this.makeUniqueId('tx-ref'),
       userId: user.id,
-      type: 'reward_claim',
+      type: 'refund',
       amount: withdrawal.amount,
       balanceAfter: user.balance,
       description: `Refund: Withdrawal ${withdrawal.id} rejected (${reason || 'Admin review'})`,
       status: 'completed',
       referenceId: withdrawal.id,
       createdAt: new Date().toISOString()
-    });
+    };
+    this.data.transactions.unshift(refundTx);
+
+    const affectedTxs = [refundTx, ...(tx ? [tx] : [])];
 
     this.save();
     this.logAudit('WITHDRAWAL_REJECTED', `Admin rejected withdrawal ${withdrawal.id}. Balance refunded to ${user.name}`);
-    this.broadcast('withdrawal_updated', { withdrawal, user });
+    this.broadcast('withdrawal_updated', { withdrawal, user, transaction: refundTx, transactions: affectedTxs });
+    if (tx) {
+      this.emitTransactionEvent('transaction_updated', tx, user);
+    }
+    this.emitTransactionEvent('transaction_created', refundTx, user);
     return withdrawal;
   }
 
@@ -3910,6 +4017,7 @@ class DatabaseManager {
     reward: number;
     balance: number;
     nextClaimAt: string;
+    transaction: Transaction;
     firstTaskBonus?: { referrerId: string; bonusAmount: number; bonusPercent: number };
   } {
     const user = this.getUserById(userId);
@@ -3970,7 +4078,7 @@ class DatabaseManager {
     };
     this.data.claims.unshift(claimRecord);
 
-    this.data.transactions.unshift({
+    const claimTx: Transaction = {
       id: this.makeUniqueId('tx-prodclm'),
       userId: user.id,
       type: 'reward_claim',
@@ -3980,7 +4088,8 @@ class DatabaseManager {
       status: 'completed',
       referenceId: order.id,
       createdAt: nowIso
-    });
+    };
+    this.data.transactions.unshift(claimTx);
 
     const firstTaskBonus = this.awardFirstClaimReferralBonus(user, dailyReward, claimTitle, claimRecord.id);
     const nextClaimAt = new Date(Date.now() + ONE_DAY_MS).toISOString();
@@ -3997,9 +4106,10 @@ class DatabaseManager {
       'PRODUCT_DAILY_EARNING_CLAIMED',
       `User ${user.name} (${user.id}) claimed $${dailyReward} USDT (${order.daysClaimed}/${durationDays}) from ${order.productTitle}`
     );
-    this.broadcast('order_updated', { order, user });
-    this.broadcast('reward_claimed', { user, claimRecord, firstTaskBonus });
-    return { order, reward: dailyReward, balance: user.balance, nextClaimAt, firstTaskBonus };
+    this.broadcast('order_updated', { order, user, transaction: claimTx });
+    this.broadcast('reward_claimed', { user, claimRecord, firstTaskBonus, transaction: claimTx });
+    this.emitTransactionEvent('transaction_created', claimTx, user);
+    return { order, reward: dailyReward, balance: user.balance, nextClaimAt, transaction: claimTx, firstTaskBonus };
   }
 
   public claimDailyReward(
@@ -4009,6 +4119,7 @@ class DatabaseManager {
     balance: number;
     nextClaimAt: string;
     claimRecord: ClaimHistoryItem;
+    transaction: Transaction;
     firstTaskBonus?: { referrerId: string; bonusAmount: number; bonusPercent: number };
   } {
     const user = this.getUserById(userId);
@@ -4058,7 +4169,7 @@ class DatabaseManager {
     };
     this.data.claims.unshift(claimRecord);
 
-    this.data.transactions.unshift({
+    const dailyTx: Transaction = {
       id: this.makeUniqueId('tx-daily'),
       userId: user.id,
       type: 'daily_checkin',
@@ -4068,7 +4179,8 @@ class DatabaseManager {
       status: 'completed',
       referenceId: claimRecord.id,
       createdAt: nowIso
-    });
+    };
+    this.data.transactions.unshift(dailyTx);
 
     const firstTaskBonus = this.awardFirstClaimReferralBonus(user, reward, claimTitle, claimRecord.id);
     const nextClaimAt = new Date(Date.now() + intervalMs).toISOString();
@@ -4082,20 +4194,28 @@ class DatabaseManager {
 
     this.save();
     this.logAudit('DAILY_CLAIM_COMPLETED', `User ${user.name} (${user.id}) claimed $${reward.toFixed(2)} USDT Daily Claim`);
-    this.broadcast('reward_claimed', { user, claimRecord, firstTaskBonus });
-    return { reward, balance: user.balance, nextClaimAt, claimRecord, firstTaskBonus };
+    this.broadcast('reward_claimed', { user, claimRecord, firstTaskBonus, transaction: dailyTx });
+    this.emitTransactionEvent('transaction_created', dailyTx, user);
+    return { reward, balance: user.balance, nextClaimAt, claimRecord, transaction: dailyTx, firstTaskBonus };
   }
 
   public claimTaskReward(
     userId: string,
     taskId: string
-  ): { reward: number; balance: number; nextClaimAt: string; firstTaskBonus?: { referrerId: string; bonusAmount: number; bonusPercent: number } } {
+  ): {
+    reward: number;
+    balance: number;
+    nextClaimAt: string;
+    transaction: Transaction;
+    firstTaskBonus?: { referrerId: string; bonusAmount: number; bonusPercent: number };
+  } {
     if (!taskId || taskId === 'daily-claim' || taskId === 'task-daily') {
       const res = this.claimDailyReward(userId);
       return {
         reward: res.reward,
         balance: res.balance,
         nextClaimAt: res.nextClaimAt,
+        transaction: res.transaction,
         firstTaskBonus: res.firstTaskBonus
       };
     }
@@ -4143,7 +4263,7 @@ class DatabaseManager {
     };
     this.data.claims.unshift(claimRecord);
 
-    this.data.transactions.unshift({
+    const taskTx: Transaction = {
       id: this.makeUniqueId('tx-clm'),
       userId: user.id,
       type: 'reward_claim',
@@ -4153,7 +4273,8 @@ class DatabaseManager {
       status: 'completed',
       referenceId: task.id,
       createdAt: new Date().toISOString()
-    });
+    };
+    this.data.transactions.unshift(taskTx);
 
     const firstTaskBonus = this.awardFirstClaimReferralBonus(user, reward, task.title, claimRecord.id);
     const nextClaimAt = new Date(Date.now() + task.cooldownMinutes * 60 * 1000).toISOString();
@@ -4167,8 +4288,9 @@ class DatabaseManager {
 
     this.save();
     this.logAudit('REWARD_CLAIMED', `User ${user.name} (${user.id}) claimed $${reward} for "${task.title}"`);
-    this.broadcast('reward_claimed', { user, claimRecord, firstTaskBonus });
-    return { reward, balance: user.balance, nextClaimAt, firstTaskBonus };
+    this.broadcast('reward_claimed', { user, claimRecord, firstTaskBonus, transaction: taskTx });
+    this.emitTransactionEvent('transaction_created', taskTx, user);
+    return { reward, balance: user.balance, nextClaimAt, transaction: taskTx, firstTaskBonus };
   }
 
   public getUserClaims(userId: string): ClaimHistoryItem[] {
@@ -4348,6 +4470,10 @@ class DatabaseManager {
   // --- TRANSACTIONS ---
   public getUserTransactions(userId: string): Transaction[] {
     return this.data.transactions.filter(t => t.userId === userId);
+  }
+
+  public getTransactionsByReferenceId(referenceId: string): Transaction[] {
+    return this.data.transactions.filter(t => t.referenceId === referenceId);
   }
 
   public getAllTransactions(): Transaction[] {
@@ -4944,6 +5070,7 @@ class DatabaseManager {
       dueOnDelivery: snapshot.dueOnDelivery !== undefined ? Number(snapshot.dueOnDelivery) : 0,
       shippingInfo: snapshot.shippingInfo,
       createdAt: typeof snapshot.createdAt === 'string' ? snapshot.createdAt : new Date().toISOString(),
+      ...(snapshot.firebaseUid ? { firebaseUid: String(snapshot.firebaseUid) } : {}),
       ...(snapshot.proofToken ? { proofToken: String(snapshot.proofToken) } : {})
     };
     this.data.orders.unshift(imported);

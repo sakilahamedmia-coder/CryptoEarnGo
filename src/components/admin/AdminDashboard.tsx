@@ -50,13 +50,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
     addToast
   } = useApp();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
-  const [financialsSubTab, setFinancialsSubTab] = useState<'deposits' | 'withdrawals' | 'orders' | 'settings'>('deposits');
+  const [financialsSubTab, setFinancialsSubTab] = useState<'deposits' | 'withdrawals' | 'orders' | 'transactions' | 'settings'>('deposits');
   const [financialsSubTabTrigger, setFinancialsSubTabTrigger] = useState(0);
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
 
   const navigateAdminTab = (
     tab: AdminTab,
-    subTab?: 'deposits' | 'withdrawals' | 'orders' | 'settings'
+    subTab?: 'deposits' | 'withdrawals' | 'orders' | 'transactions' | 'settings'
   ) => {
     if (subTab) {
       setFinancialsSubTab(subTab);

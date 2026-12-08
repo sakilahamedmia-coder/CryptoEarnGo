@@ -25,6 +25,8 @@ import type {
   Order,
   Product,
   SystemSettings,
+  Transaction,
+  TransactionType,
   User,
   VideoBanner,
   WithdrawalRequest
@@ -153,6 +155,25 @@ function canWriteAsAdmin(): FirebaseUser | null {
     return null;
   }
   return fbUser;
+}
+
+async function resolveFirestoreOwnerUid(
+  isAdminUser: boolean,
+  currentFbUid: string,
+  targetUid?: string,
+  existingUid?: string,
+  cegUserId?: string
+): Promise<string | undefined> {
+  const direct = clampId(targetUid || existingUid || '', 128, '');
+  if (direct) return direct;
+  if (!isAdminUser) {
+    return clampId(currentFbUid, 128, '') || undefined;
+  }
+  if (cegUserId) {
+    const lookedUp = await lookupFirebaseUidForCegUser(cegUserId);
+    if (lookedUp) return clampId(lookedUp, 128, '') || undefined;
+  }
+  return undefined;
 }
 
 export async function syncFirebaseUserToFirestore(
@@ -536,12 +557,15 @@ export async function syncDepositToFirestore(
 
   try {
     const existingSnap = await getDoc(docRef);
-    const ownerUid = clampId(
-      targetUid || (existingSnap.exists() ? existingSnap.data()?.uid : fbUser.uid),
-      128,
-      fbUser.uid
-    );
     const safeCegId = clampId(deposit.userId || 'CEG-USER', 32, 'CEG-USER');
+    const ownerUid = await resolveFirestoreOwnerUid(
+      isAdminUser,
+      fbUser.uid,
+      targetUid,
+      existingSnap.exists() ? existingSnap.data()?.uid : undefined,
+      safeCegId
+    );
+    if (!ownerUid) return;
 
     if (!existingSnap.exists()) {
       const payload: Record<string, any> = {
@@ -597,12 +621,15 @@ export async function syncWithdrawalToFirestore(
 
   try {
     const existingSnap = await getDoc(docRef);
-    const ownerUid = clampId(
-      targetUid || (existingSnap.exists() ? existingSnap.data()?.uid : fbUser.uid),
-      128,
-      fbUser.uid
-    );
     const safeCegId = clampId(withdrawal.userId || 'CEG-USER', 32, 'CEG-USER');
+    const ownerUid = await resolveFirestoreOwnerUid(
+      isAdminUser,
+      fbUser.uid,
+      targetUid,
+      existingSnap.exists() ? existingSnap.data()?.uid : undefined,
+      safeCegId
+    );
+    if (!ownerUid) return;
 
     if (!existingSnap.exists()) {
       const payload: Record<string, any> = {
@@ -660,12 +687,15 @@ export async function syncOrderToFirestore(order: Order, targetUid?: string): Pr
 
   try {
     const existingSnap = await getDoc(docRef);
-    const ownerUid = clampId(
-      targetUid || (existingSnap.exists() ? existingSnap.data()?.uid : fbUser.uid),
-      128,
-      fbUser.uid
-    );
     const safeCegId = clampId(order.userId || 'CEG-USER', 32, 'CEG-USER');
+    const ownerUid = await resolveFirestoreOwnerUid(
+      isAdminUser,
+      fbUser.uid,
+      targetUid,
+      existingSnap.exists() ? existingSnap.data()?.uid : undefined,
+      safeCegId
+    );
+    if (!ownerUid) return;
 
     if (!existingSnap.exists()) {
       const productDoc = await getDoc(doc(firestoreDb, 'catalog_products', safeProdId));
@@ -698,6 +728,102 @@ export async function syncOrderToFirestore(order: Order, targetUid?: string): Pr
     }
   } catch (error) {
     logFirestoreWarning(error, OperationType.WRITE, `user_orders/${safeId}`);
+  }
+}
+
+const VALID_TX_TYPES = new Set<TransactionType>([
+  'deposit',
+  'withdrawal',
+  'purchase',
+  'referral_commission',
+  'reward_claim',
+  'daily_checkin',
+  'seller_payout',
+  'refund'
+]);
+
+const VALID_TX_STATUSES = new Set<Transaction['status']>([
+  'completed',
+  'pending',
+  'failed',
+  'rejected'
+]);
+
+export async function syncTransactionToFirestore(
+  tx: Transaction,
+  targetUid?: string
+): Promise<void> {
+  const fbUser = firebaseAuth.currentUser;
+  if (!fbUser?.uid || !fbUser.emailVerified || !tx?.id) return;
+
+  const safeId = clampId(tx.id, 128, '');
+  const safeCegId = clampId(tx.userId || 'CEG-USER', 32, 'CEG-USER');
+  if (!safeId || !safeCegId) return;
+
+  const isAdminUser = isFirebaseAdminEmail(fbUser.email);
+  const docRef = doc(firestoreDb, 'transactions', safeId);
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    const ownerUid = await resolveFirestoreOwnerUid(
+      isAdminUser,
+      fbUser.uid,
+      targetUid,
+      existingSnap.exists() ? existingSnap.data()?.uid : undefined,
+      safeCegId
+    );
+    if (!ownerUid) return;
+
+    const safeType: TransactionType = VALID_TX_TYPES.has(tx.type) ? tx.type : 'reward_claim';
+    const safeStatus: Transaction['status'] = VALID_TX_STATUSES.has(tx.status) ? tx.status : 'completed';
+    const safeAmount = Math.max(-1000000, Math.min(1000000, Number(tx.amount || 0)));
+    const safeBalanceAfter = Math.max(0, Math.min(10000000, Number(tx.balanceAfter || 0)));
+    const safeDesc = String(tx.description || safeType).trim().slice(0, 300) || safeType;
+    const safeRefId = tx.referenceId ? String(tx.referenceId).trim().slice(0, 128) : undefined;
+
+    if (!existingSnap.exists()) {
+      if (!isAdminUser) {
+        const ownerAllowedCreate =
+          ownerUid === fbUser.uid &&
+          (((safeType === 'deposit' || safeType === 'withdrawal') && safeStatus === 'pending') ||
+            (safeType === 'purchase' && safeStatus === 'completed' && safeAmount <= 0));
+        if (!ownerAllowedCreate) return;
+      }
+      const payload: Record<string, any> = {
+        id: safeId,
+        uid: ownerUid,
+        cegUserId: safeCegId,
+        type: safeType,
+        amount: safeAmount,
+        balanceAfter: safeBalanceAfter,
+        description: safeDesc,
+        status: safeStatus,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      };
+      if (safeRefId) payload.referenceId = safeRefId;
+      await setDoc(docRef, payload);
+    } else if (isAdminUser) {
+      const existingData = existingSnap.data();
+      const updatePayload: Record<string, any> = {
+        id: existingData.id,
+        uid: existingData.uid,
+        cegUserId: existingData.cegUserId || safeCegId,
+        type: existingData.type || safeType,
+        amount: safeAmount,
+        balanceAfter: safeBalanceAfter,
+        description: safeDesc,
+        status: safeStatus,
+        createdAt: existingData.createdAt,
+        updatedAt: serverTimestamp()
+      };
+      if (safeRefId || existingData.referenceId) {
+        updatePayload.referenceId = safeRefId || existingData.referenceId;
+      }
+      await updateDoc(docRef, updatePayload);
+    }
+  } catch (error) {
+    logFirestoreWarning(error, OperationType.WRITE, `transactions/${safeId}`);
   }
 }
 
@@ -833,6 +959,8 @@ export function subscribeFirestoreAdminQueue(
     onDeposits?: (deposits: DepositRequest[]) => void;
     onWithdrawals?: (withdrawals: WithdrawalRequest[]) => void;
     onWallets?: (wallets: FirestoreUserWallet[]) => void;
+    onOrders?: (orders: Order[]) => void;
+    onTransactions?: (transactions: Transaction[]) => void;
   }
 ): () => void {
   if (!fbUser?.uid || !fbUser.emailVerified || !isFirebaseAdminEmail(fbUser.email)) {
@@ -944,6 +1072,70 @@ export function subscribeFirestoreAdminQueue(
     );
   }
 
+  if (handlers.onOrders) {
+    const qOrders = query(collection(firestoreDb, 'user_orders'), limit(150));
+    unsubscribers.push(
+      onSnapshot(
+        qOrders,
+        (snap) => {
+          const items: Order[] = snap.docs
+            .map((d) => {
+              const data = d.data();
+              return {
+                id: data.id || d.id,
+                userId: data.cegUserId || data.uid || '',
+                firebaseUid: data.uid || undefined,
+                userEmail: '',
+                productId: data.productId || '',
+                productTitle: data.productTitle || 'Order Item',
+                productPrice: Number(data.paidAmount || 0),
+                quantity: Number(data.quantity || 1),
+                status: data.status || 'processing',
+                paymentMode: data.paymentMode || undefined,
+                deliveryCharge: typeof data.deliveryCharge === 'number' ? data.deliveryCharge : undefined,
+                paidAmount: typeof data.paidAmount === 'number' ? data.paidAmount : undefined,
+                dueOnDelivery: typeof data.dueOnDelivery === 'number' ? data.dueOnDelivery : undefined,
+                createdAt: toIsoString(data.createdAt),
+                settledAt: data.status !== 'processing' ? toIsoString(data.updatedAt) : undefined
+              };
+            })
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          handlers.onOrders?.(items);
+        },
+        (err) => logFirestoreWarning(err, OperationType.LIST, 'user_orders')
+      )
+    );
+  }
+
+  if (handlers.onTransactions) {
+    const qTxs = query(collection(firestoreDb, 'transactions'), limit(200));
+    unsubscribers.push(
+      onSnapshot(
+        qTxs,
+        (snap) => {
+          const items: Transaction[] = snap.docs
+            .map((d) => {
+              const data = d.data();
+              return {
+                id: data.id || d.id,
+                userId: data.cegUserId || data.uid || '',
+                type: (VALID_TX_TYPES.has(data.type) ? data.type : 'reward_claim') as TransactionType,
+                amount: Number(data.amount || 0),
+                balanceAfter: Number(data.balanceAfter || 0),
+                description: data.description || '',
+                status: (VALID_TX_STATUSES.has(data.status) ? data.status : 'completed') as Transaction['status'],
+                referenceId: data.referenceId || undefined,
+                createdAt: toIsoString(data.createdAt)
+              };
+            })
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          handlers.onTransactions?.(items);
+        },
+        (err) => logFirestoreWarning(err, OperationType.LIST, 'transactions')
+      )
+    );
+  }
+
   return () => {
     unsubscribers.forEach((unsub) => unsub());
   };
@@ -956,6 +1148,8 @@ export function subscribeFirestoreUserActivity(
     onDeposits?: (deposits: DepositRequest[]) => void;
     onWithdrawals?: (withdrawals: WithdrawalRequest[]) => void;
     onWallet?: (wallet: FirestoreUserWallet) => void;
+    onOrders?: (orders: Order[]) => void;
+    onTransactions?: (transactions: Transaction[]) => void;
   }
 ): () => void {
   if (!fbUser?.uid || !fbUser.emailVerified) {
@@ -1060,6 +1254,70 @@ export function subscribeFirestoreUserActivity(
           });
         },
         (err) => logFirestoreWarning(err, OperationType.GET, `user_wallets/${fbUser.uid}`)
+      )
+    );
+  }
+
+  if (handlers.onOrders) {
+    const qOrders = query(collection(firestoreDb, 'user_orders'), where('uid', '==', fbUser.uid), limit(100));
+    unsubscribers.push(
+      onSnapshot(
+        qOrders,
+        (snap) => {
+          const items: Order[] = snap.docs
+            .map((d) => {
+              const data = d.data();
+              return {
+                id: data.id || d.id,
+                userId: cegUserId || data.cegUserId || '',
+                firebaseUid: data.uid || fbUser.uid,
+                userEmail: '',
+                productId: data.productId || '',
+                productTitle: data.productTitle || 'Order Item',
+                productPrice: Number(data.paidAmount || 0),
+                quantity: Number(data.quantity || 1),
+                status: data.status || 'processing',
+                paymentMode: data.paymentMode || undefined,
+                deliveryCharge: typeof data.deliveryCharge === 'number' ? data.deliveryCharge : undefined,
+                paidAmount: typeof data.paidAmount === 'number' ? data.paidAmount : undefined,
+                dueOnDelivery: typeof data.dueOnDelivery === 'number' ? data.dueOnDelivery : undefined,
+                createdAt: toIsoString(data.createdAt),
+                settledAt: data.status !== 'processing' ? toIsoString(data.updatedAt) : undefined
+              };
+            })
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          handlers.onOrders?.(items);
+        },
+        (err) => logFirestoreWarning(err, OperationType.LIST, `user_orders?uid=${fbUser.uid}`)
+      )
+    );
+  }
+
+  if (handlers.onTransactions) {
+    const qTxs = query(collection(firestoreDb, 'transactions'), where('uid', '==', fbUser.uid), limit(100));
+    unsubscribers.push(
+      onSnapshot(
+        qTxs,
+        (snap) => {
+          const items: Transaction[] = snap.docs
+            .map((d) => {
+              const data = d.data();
+              return {
+                id: data.id || d.id,
+                userId: cegUserId || data.cegUserId || '',
+                type: (VALID_TX_TYPES.has(data.type) ? data.type : 'reward_claim') as TransactionType,
+                amount: Number(data.amount || 0),
+                balanceAfter: Number(data.balanceAfter || 0),
+                description: data.description || '',
+                status: (VALID_TX_STATUSES.has(data.status) ? data.status : 'completed') as Transaction['status'],
+                referenceId: data.referenceId || undefined,
+                createdAt: toIsoString(data.createdAt)
+              };
+            })
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          handlers.onTransactions?.(items);
+        },
+        (err) => logFirestoreWarning(err, OperationType.LIST, `transactions?uid=${fbUser.uid}`)
       )
     );
   }

@@ -112,7 +112,7 @@ async function copyTextReliably(text: string): Promise<boolean> {
 interface AdminOverviewProps {
   setActiveTab: (
     tab: AdminTab,
-    financialsSubTab?: 'deposits' | 'withdrawals' | 'orders' | 'settings'
+    financialsSubTab?: 'deposits' | 'withdrawals' | 'orders' | 'transactions' | 'settings'
   ) => void;
 }
 
