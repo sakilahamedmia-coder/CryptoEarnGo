@@ -876,7 +876,8 @@ export function subscribeFirestorePublicSync(handlers: {
               ...(typeof data.deliveryCharge === 'number' ? { deliveryCharge: data.deliveryCharge } : {}),
               stock: typeof data.stock === 'number' ? data.stock : 50,
               isAvailable: data.isAvailable !== false,
-              createdAt: toIsoString(data.updatedAt)
+              createdAt: toIsoString(data.createdAt || data.updatedAt),
+              updatedAt: data.updatedAt ? toIsoString(data.updatedAt) : undefined
             };
           });
           handlers.onProducts?.(items);
@@ -991,7 +992,7 @@ export function subscribeFirestoreAdminQueue(
   const unsubscribers: Array<() => void> = [];
 
   if (handlers.onDeposits) {
-    const qDeps = query(collection(firestoreDb, 'deposits'), orderBy('createdAt', 'desc'), limit(250));
+    const qDeps = query(collection(firestoreDb, 'deposits'), orderBy('createdAt', 'desc'), limit(500));
     unsubscribers.push(
       onSnapshot(
         qDeps,
@@ -1026,7 +1027,7 @@ export function subscribeFirestoreAdminQueue(
   }
 
   if (handlers.onWithdrawals) {
-    const qWths = query(collection(firestoreDb, 'withdrawals'), orderBy('createdAt', 'desc'), limit(250));
+    const qWths = query(collection(firestoreDb, 'withdrawals'), orderBy('createdAt', 'desc'), limit(500));
     unsubscribers.push(
       onSnapshot(
         qWths,
@@ -1067,7 +1068,7 @@ export function subscribeFirestoreAdminQueue(
   }
 
   if (handlers.onWallets) {
-    const qWallets = query(collection(firestoreDb, 'user_wallets'), limit(200));
+    const qWallets = query(collection(firestoreDb, 'user_wallets'), limit(500));
     unsubscribers.push(
       onSnapshot(
         qWallets,
@@ -1094,7 +1095,7 @@ export function subscribeFirestoreAdminQueue(
   }
 
   if (handlers.onOrders) {
-    const qOrders = query(collection(firestoreDb, 'user_orders'), orderBy('createdAt', 'desc'), limit(250));
+    const qOrders = query(collection(firestoreDb, 'user_orders'), orderBy('createdAt', 'desc'), limit(500));
     unsubscribers.push(
       onSnapshot(
         qOrders,
@@ -1129,7 +1130,7 @@ export function subscribeFirestoreAdminQueue(
   }
 
   if (handlers.onTransactions) {
-    const qTxs = query(collection(firestoreDb, 'transactions'), orderBy('createdAt', 'desc'), limit(250));
+    const qTxs = query(collection(firestoreDb, 'transactions'), orderBy('createdAt', 'desc'), limit(500));
     unsubscribers.push(
       onSnapshot(
         qTxs,
@@ -1180,7 +1181,7 @@ export function subscribeFirestoreUserActivity(
   const unsubscribers: Array<() => void> = [];
 
   if (handlers.onDeposits) {
-    const qDeps = query(collection(firestoreDb, 'deposits'), where('uid', '==', fbUser.uid), limit(50));
+    const qDeps = query(collection(firestoreDb, 'deposits'), where('uid', '==', fbUser.uid), limit(500));
     unsubscribers.push(
       onSnapshot(
         qDeps,
@@ -1215,7 +1216,7 @@ export function subscribeFirestoreUserActivity(
   }
 
   if (handlers.onWithdrawals) {
-    const qWths = query(collection(firestoreDb, 'withdrawals'), where('uid', '==', fbUser.uid), limit(50));
+    const qWths = query(collection(firestoreDb, 'withdrawals'), where('uid', '==', fbUser.uid), limit(500));
     unsubscribers.push(
       onSnapshot(
         qWths,
@@ -1280,7 +1281,7 @@ export function subscribeFirestoreUserActivity(
   }
 
   if (handlers.onOrders) {
-    const qOrders = query(collection(firestoreDb, 'user_orders'), where('uid', '==', fbUser.uid), limit(100));
+    const qOrders = query(collection(firestoreDb, 'user_orders'), where('uid', '==', fbUser.uid), limit(500));
     unsubscribers.push(
       onSnapshot(
         qOrders,
@@ -1315,7 +1316,7 @@ export function subscribeFirestoreUserActivity(
   }
 
   if (handlers.onTransactions) {
-    const qTxs = query(collection(firestoreDb, 'transactions'), where('uid', '==', fbUser.uid), limit(100));
+    const qTxs = query(collection(firestoreDb, 'transactions'), where('uid', '==', fbUser.uid), limit(500));
     unsubscribers.push(
       onSnapshot(
         qTxs,

@@ -169,7 +169,7 @@ export const PaymentMethodSvg: React.FC<{ method: PaymentMethodBadge; className?
     case 'bkash':
       return (
         <img
-          src="/assets/aistudio/1701670291bKash-App-Logo-PNG_d4690375.png"
+          src="/assets/logos/bkash-logo.png"
           alt="bKash Official Logo"
           referrerPolicy="no-referrer"
           className={`${className} object-cover bg-[#E2136E] rounded-lg`}
@@ -179,30 +179,30 @@ export const PaymentMethodSvg: React.FC<{ method: PaymentMethodBadge; className?
     case 'nagad':
       return (
         <img
-          src="/assets/aistudio/plugin-3_a5692336.png"
+          src="/assets/logos/nagad-logo.png"
           alt="Nagad Official Logo"
           referrerPolicy="no-referrer"
-          className={`${className} object-cover bg-[#F15A24] rounded-lg`}
+          className={`${className} object-contain bg-white rounded-lg`}
         />
       );
 
     case 'rocket':
       return (
         <img
-          src="/assets/aistudio/1796299865391_c76d086f.jpg"
+          src="/assets/logos/rocket-logo.png"
           alt="Rocket Official Logo"
           referrerPolicy="no-referrer"
-          className={`${className} object-contain bg-white rounded-lg p-0.5`}
+          className={`${className} object-contain bg-white rounded-lg`}
         />
       );
 
     case 'upay':
       return (
         <img
-          src="/assets/aistudio/1796299890357_ba019587.jpg"
+          src="/assets/logos/upay-logo.png"
           alt="Upay Official Logo"
           referrerPolicy="no-referrer"
-          className={`${className} object-contain bg-white rounded-lg p-0.5`}
+          className={`${className} object-contain bg-white rounded-lg`}
         />
       );
 
@@ -465,10 +465,10 @@ export const VerifiedContactChips: React.FC<{
 
 export function getPaymentMethodBadgeKey(raw?: string): PaymentMethodBadge {
   const lower = String(raw || '').trim().toLowerCase();
-  if (lower.includes('bkash')) return 'bkash';
-  if (lower.includes('nagad')) return 'nagad';
-  if (lower.includes('rocket') || lower.includes('dbbl')) return 'rocket';
-  if (lower.includes('upay')) return 'upay';
+  if (lower.includes('bkash') || lower.includes('b-kash') || lower.includes('বিকাশ')) return 'bkash';
+  if (lower.includes('nagad') || lower.includes('নগদ')) return 'nagad';
+  if (lower.includes('rocket') || lower.includes('dbbl') || lower.includes('রকেট')) return 'rocket';
+  if (lower.includes('upay') || lower.includes('উপায়') || lower.includes('উপায়')) return 'upay';
   if (lower.includes('phonepe')) return 'phonepe';
   if (lower.includes('gpay') || lower.includes('google pay')) return 'gpay';
   if (lower.includes('paytm')) return 'paytm';
@@ -476,7 +476,7 @@ export function getPaymentMethodBadgeKey(raw?: string): PaymentMethodBadge {
   if (lower.includes('esewa')) return 'esewa';
   if (lower.includes('khalti')) return 'khalti';
   if (lower.includes('ime')) return 'imepay';
-  if (lower.includes('binance')) return 'binance';
+  if (lower.includes('binance') || lower.includes('বাইনান্স')) return 'binance';
   return 'crypto';
 }
 

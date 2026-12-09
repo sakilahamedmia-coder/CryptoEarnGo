@@ -281,24 +281,26 @@ export function resolveDepositLogoKey(
 }
 
 function matchLogoText(text: string): string {
-  if (text.includes('bkash')) return 'bkash';
-  if (text.includes('nagad')) return 'nagad';
-  if (text.includes('rocket') || text.includes('dbbl')) return 'rocket';
-  if (text.includes('upay')) return 'upay';
-  if (text.includes('binance')) return 'binance';
-  if (text.includes('bybit')) return 'bybit';
-  if (text.includes('okx')) return 'okx';
-  if (text.includes('bep20') || text.includes('bep-20') || text.includes('bsc') || text.includes('bnb')) return 'bep20';
-  if (text.includes('trc20') || text.includes('trc-20') || text.includes('tron') || text.includes('trx')) return 'trc20';
-  if (text.includes('sol')) return 'sol';
-  if (text.includes('poly') || text.includes('matic')) return 'polygon';
-  if (text.includes('erc20') || text.includes('erc-20') || text.includes('eth')) return 'erc20';
-  if (text.includes('ton')) return 'ton';
-  if (text.includes('arb')) return 'arb';
-  if (text.includes('optim') || /\bop\b/.test(text)) return 'op';
-  if (text.includes('base')) return 'base';
-  if (text.includes('avax') || text.includes('avalanche')) return 'avax';
-  if (text.includes('btc') || text.includes('bitcoin')) return 'btc';
+  const s = String(text || '').toLowerCase().trim();
+  if (!s) return 'usdt';
+  if (s.includes('bkash') || s.includes('b-kash') || s.includes('বিকাশ') || /\bbks\b/.test(s)) return 'bkash';
+  if (s.includes('nagad') || s.includes('নগদ') || /\bngd\b/.test(s)) return 'nagad';
+  if (s.includes('rocket') || s.includes('dbbl') || s.includes('রকেট') || s.includes('ডাচ') || /\brkt\b/.test(s)) return 'rocket';
+  if (s.includes('upay') || s.includes('উপায়') || s.includes('উপায়') || /\bucb\b/.test(s) || /\bupy\b/.test(s)) return 'upay';
+  if (s.includes('binance') || s.includes('বাইনান্স')) return 'binance';
+  if (s.includes('bybit')) return 'bybit';
+  if (/\bokx\b/.test(s) || s.includes('okx')) return 'okx';
+  if (s.includes('bep20') || s.includes('bep-20') || s.includes('bep 20') || /\bbsc\b/.test(s) || /\bbnb\b/.test(s)) return 'bep20';
+  if (s.includes('trc20') || s.includes('trc-20') || s.includes('trc 20') || s.includes('tron') || /\btrx\b/.test(s)) return 'trc20';
+  if (s.includes('solana') || /\bsol\b/.test(s)) return 'sol';
+  if (s.includes('poly') || s.includes('matic')) return 'polygon';
+  if (s.includes('erc20') || s.includes('erc-20') || s.includes('erc 20') || s.includes('ethereum') || /\beth\b/.test(s)) return 'erc20';
+  if (s.includes('toncoin') || /\bton\b/.test(s)) return 'ton';
+  if (s.includes('arbitrum') || /\barb\b/.test(s)) return 'arb';
+  if (s.includes('optimism') || /\bop\b/.test(s)) return 'op';
+  if (s.includes('base main') || /\bbase\b/.test(s)) return 'base';
+  if (s.includes('avax') || s.includes('avalanche')) return 'avax';
+  if (s.includes('bitcoin') || /\bbtc\b/.test(s)) return 'btc';
   return 'usdt';
 }
 
@@ -473,7 +475,7 @@ export const DepositMarketLogo: React.FC<{
     case 'bkash':
       return (
         <img
-          src="/assets/aistudio/1701670291bKash-App-Logo-PNG_d4690375.png"
+          src="/assets/logos/bkash-logo.png"
           alt="bKash Logo"
           referrerPolicy="no-referrer"
           className={`${className} object-cover bg-[#E2136E] rounded-lg`}
@@ -483,30 +485,30 @@ export const DepositMarketLogo: React.FC<{
     case 'nagad':
       return (
         <img
-          src="/assets/aistudio/plugin-3_a5692336.png"
+          src="/assets/logos/nagad-logo.png"
           alt="Nagad Logo"
           referrerPolicy="no-referrer"
-          className={`${className} object-cover bg-[#F15A24] rounded-lg`}
+          className={`${className} object-contain bg-white rounded-lg`}
         />
       );
 
     case 'rocket':
       return (
         <img
-          src="/assets/aistudio/1796299865391_c76d086f.jpg"
+          src="/assets/logos/rocket-logo.png"
           alt="Rocket Logo"
           referrerPolicy="no-referrer"
-          className={`${className} object-contain bg-white rounded-lg p-0.5`}
+          className={`${className} object-contain bg-white rounded-lg`}
         />
       );
 
     case 'upay':
       return (
         <img
-          src="/assets/aistudio/1796299890357_ba019587.jpg"
+          src="/assets/logos/upay-logo.png"
           alt="Upay Logo"
           referrerPolicy="no-referrer"
-          className={`${className} object-contain bg-white rounded-lg p-0.5`}
+          className={`${className} object-contain bg-white rounded-lg`}
         />
       );
 

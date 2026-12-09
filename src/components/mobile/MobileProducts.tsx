@@ -247,6 +247,30 @@ export const MobileProducts: React.FC = () => {
     setFocusedProductId(null);
   }, [focusedProductId, products, currentUser?.name, fetchProductComments, setFocusedProductId]);
 
+  useEffect(() => {
+    setSelectedProduct((prev) => {
+      if (!prev) return prev;
+      const latest = products.find((p) => p.id === prev.id);
+      if (!latest) return prev;
+      if (
+        latest.updatedAt === prev.updatedAt &&
+        latest.price === prev.price &&
+        latest.originalPrice === prev.originalPrice &&
+        latest.stock === prev.stock &&
+        latest.isAvailable === prev.isAvailable &&
+        latest.title === prev.title &&
+        latest.description === prev.description &&
+        latest.image === prev.image &&
+        latest.video === prev.video &&
+        latest.deliveryCharge === prev.deliveryCharge &&
+        (latest.images?.length || 0) === (prev.images?.length || 0)
+      ) {
+        return prev;
+      }
+      return latest;
+    });
+  }, [products]);
+
   const globalDeliveryCharge =
     typeof settings?.productDeliveryCharge === 'number' && Number.isFinite(settings.productDeliveryCharge)
       ? Math.max(0, settings.productDeliveryCharge)

@@ -211,7 +211,7 @@ function pickNewerUser(
     return { ...incoming, ...prev, stateSeq: 1, stateAt: Math.max(getUserStateAt(prev), getUserStateAt(incoming)) };
   }
 
-  if (!splitMode && inSeq >= prevSeq) {
+  if (inSeq > prevSeq) {
     return incoming;
   }
 
@@ -242,7 +242,7 @@ function pickNewerUser(
         Number(incoming.totalWithdrawn || 0) +
         Number(incoming.totalEarned || 0) +
         Number(incoming.balance || 0);
-      if (inFootprint < prevFootprint) {
+      if (inFootprint < prevFootprint || (splitMode && prevFootprint > 0 && inFootprint === 0)) {
         return {
           ...prev,
           referralCount: Math.max(prev.referralCount || 0, incoming.referralCount || 0)
@@ -504,6 +504,45 @@ function mergeUsersList(prev: User[], incoming: User[], unionPrev: boolean): Use
     map.set(u.id, existing ? (pickNewerUser(existing, u, true) || u) : u);
   }
   return Array.from(map.values());
+}
+
+function mergeClaimsList(prev: ClaimHistoryItem[], incoming: ClaimHistoryItem[]): ClaimHistoryItem[] {
+  const map = new Map<string, ClaimHistoryItem>();
+  for (const c of prev) {
+    if (c?.id) map.set(c.id, c);
+  }
+  for (const c of incoming) {
+    if (c?.id) map.set(c.id, c);
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.claimedAt).getTime() - new Date(a.claimedAt).getTime()
+  );
+}
+
+function mergeNotificationsList(
+  prev: NotificationLog[],
+  incoming: NotificationLog[],
+  readSet: Set<string>
+): NotificationLog[] {
+  const map = new Map<string, NotificationLog>();
+  for (const n of prev) {
+    if (n?.id) map.set(n.id, readSet.has(n.id) ? { ...n, isRead: true } : n);
+  }
+  for (const n of incoming) {
+    if (!n?.id) continue;
+    const existing = map.get(n.id);
+    const isRead = Boolean(existing?.isRead || n.isRead || readSet.has(n.id));
+    map.set(n.id, { ...(existing || {}), ...n, isRead });
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+function getProductSyncTime(p: Partial<Product> | null | undefined): number {
+  if (!p) return 0;
+  const ts = new Date(p.updatedAt || p.createdAt || 0).getTime();
+  return Number.isFinite(ts) ? ts : 0;
 }
 
 export interface NotificationProvidersStatus {
@@ -848,6 +887,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const bannerOverrideRef = useRef<{ items: Banner[]; expiresAt: number } | null>(null);
   const videoOverrideRef = useRef<{ items: VideoBanner[]; expiresAt: number } | null>(null);
   const settingsOverrideRef = useRef<{ item: SystemSettings; expiresAt: number } | null>(null);
+  const deletedProductIdsRef = useRef<Set<string>>(new Set());
+  const lastExpressProductsAtRef = useRef<number>(0);
+  const lastExpressPublicAtRef = useRef<number>(0);
 
   const applyUserStateUpdate = useCallback(
     (
@@ -925,6 +967,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
       if (res.ok) {
+        lastExpressPublicAtRef.current = Date.now();
         const data = await parseJsonSafe(res);
         if (data.publicAppUrl) {
           setCachedPublicAppUrl(data.publicAppUrl);
@@ -974,7 +1017,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const res = await apiFetch('/api/products', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        setProducts(data.products || []);
+        const incoming: Product[] = Array.isArray(data.products) ? data.products : [];
+        lastExpressProductsAtRef.current = Date.now();
+        const incomingIds = new Set(incoming.map((p) => p.id));
+        for (const id of incomingIds) {
+          deletedProductIdsRef.current.delete(id);
+        }
+        setProducts((prev) => {
+          for (const existing of prev) {
+            if (existing?.id && !incomingIds.has(existing.id)) {
+              deletedProductIdsRef.current.add(existing.id);
+            }
+          }
+          return incoming;
+        });
       }
     } catch (e) {
       console.error('Failed to fetch products:', e);
@@ -1008,7 +1064,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fetch Current User Specific Data (Fast, atomic, split-brain resilient)
   const fetchUserData = useCallback(async (userId: string) => {
     if (!userId) return;
-    const unionMode = !cloudConfiguredRef.current;
+    // Always union-merge ledger histories so updates or partial reads never drop historical user records
+    const unionMode = true;
     try {
       const res = await apiFetch(`/api/user/${userId}/full-data`, { cache: 'no-store' });
       if (res.ok) {
@@ -1029,7 +1086,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
         }
         if (Array.isArray(data.sellerOrders)) {
-          setSellerOrders(data.sellerOrders);
+          setSellerOrders((prev) =>
+            mergeOrdersList(
+              prev.filter((o) => o.sellerId === activeUid),
+              data.sellerOrders,
+              settledOrdersRef.current,
+              unionMode
+            )
+          );
         } else if (!resolvedUser?.isVerified) {
           setSellerOrders([]);
         }
@@ -1063,8 +1127,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
         }
         if (data.tasks) setUserTasks(data.tasks);
-        if (data.claims) setUserClaims(data.claims);
-        if (data.notifications) {
+        if (Array.isArray(data.claims)) {
+          setUserClaims((prev) =>
+            mergeClaimsList(
+              prev.filter((c) => c.userId === activeUid),
+              data.claims
+            )
+          );
+        }
+        if (Array.isArray(data.notifications)) {
           let readSet = new Set<string>();
           if (typeof window !== 'undefined') {
             try {
@@ -1074,9 +1145,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               // ignore storage parse error
             }
           }
-          setUserNotifications(
-            (data.notifications as NotificationLog[]).map((n) =>
-              readSet.has(n.id) ? { ...n, isRead: true } : n
+          setUserNotifications((prev) =>
+            mergeNotificationsList(
+              prev.filter((n) => n.userId === activeUid),
+              data.notifications as NotificationLog[],
+              readSet
             )
           );
         }
@@ -1180,7 +1253,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
 
-        const useUnionMerge = !cloudConfiguredRef.current;
+        // Always union-merge admin ledgers so historical records and balances are permanently preserved
+        const useUnionMerge = true;
 
         if (depRes.ok) {
           const incomingDeps: DepositRequest[] = (await depRes.json()).deposits || [];
@@ -1820,7 +1894,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const action = payload?.action;
           const incomingProduct: Product | undefined = payload?.product;
           const deletedId: string | undefined = payload?.productId;
+          lastExpressProductsAtRef.current = Date.now();
           if (action === 'add' && incomingProduct?.id) {
+            deletedProductIdsRef.current.delete(incomingProduct.id);
             setProducts((prev) => {
               if (prev.some((p) => p.id === incomingProduct.id)) {
                 return prev.map((p) => (p.id === incomingProduct.id ? incomingProduct : p));
@@ -1828,6 +1904,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               return [incomingProduct, ...prev];
             });
           } else if (action === 'update' && incomingProduct?.id) {
+            deletedProductIdsRef.current.delete(incomingProduct.id);
             setProducts((prev) => {
               const exists = prev.some((p) => p.id === incomingProduct.id);
               return exists
@@ -1835,6 +1912,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 : [incomingProduct, ...prev];
             });
           } else if (action === 'delete' && deletedId) {
+            deletedProductIdsRef.current.add(deletedId);
             setProducts((prev) => prev.filter((p) => p.id !== deletedId));
           }
           fetchProductsRef.current();
@@ -2486,54 +2564,91 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setProducts((prev) => {
           const prevMap = new Map(prev.map((p) => [p.id, p]));
           const nextMap = new Map(prev.map((p) => [p.id, p]));
+          const expressLoadedAt = lastExpressProductsAtRef.current;
+
           for (const fp of fsProducts) {
+            if (!fp?.id || deletedProductIdsRef.current.has(fp.id)) {
+              continue;
+            }
             const existing = prevMap.get(fp.id);
-            nextMap.set(
-              fp.id,
-              existing
-                ? {
-                    ...existing,
-                    ...fp,
-                    customOptions: existing.customOptions,
-                    features: existing.features,
-                    sellerId: existing.sellerId,
-                    sellerName: existing.sellerName,
-                    sellerVerified: existing.sellerVerified
-                  }
-                : fp
-            );
+            const fsTime = getProductSyncTime(fp);
+            if (!existing) {
+              // Avoid resurrecting products removed by Express before Firestore catches up
+              if (expressLoadedAt === 0 || fsTime >= expressLoadedAt - 5000) {
+                nextMap.set(fp.id, fp);
+              }
+              continue;
+            }
+            const exTime = getProductSyncTime(existing);
+            // Only overwrite existing product if Firestore snapshot is strictly newer
+            if (fsTime > exTime + 1000) {
+              nextMap.set(fp.id, {
+                ...existing,
+                ...fp,
+                images: fp.images,
+                video: fp.video,
+                originalPrice: fp.originalPrice,
+                deliveryCharge: fp.deliveryCharge,
+                customOptions: existing.customOptions,
+                features: existing.features,
+                sellerId: existing.sellerId,
+                sellerName: existing.sellerName,
+                sellerVerified: existing.sellerVerified
+              });
+            }
           }
           return Array.from(nextMap.values());
         });
       },
       onBanners: (fsBanners) => {
         if (!fsBanners.length) return;
+        const now = Date.now();
+        if (bannerOverrideRef.current && bannerOverrideRef.current.expiresAt > now) {
+          return;
+        }
+        if (lastExpressPublicAtRef.current > 0 && now - lastExpressPublicAtRef.current < 15000) {
+          return;
+        }
         if (!cloudConfiguredRef.current) {
           bannerOverrideRef.current = {
             items: fsBanners,
-            expiresAt: Date.now() + 5 * 60 * 1000
+            expiresAt: now + 5 * 60 * 1000
           };
         }
         setBanners(fsBanners);
       },
       onVideos: (fsVideos) => {
         if (!fsVideos.length) return;
+        const now = Date.now();
+        if (videoOverrideRef.current && videoOverrideRef.current.expiresAt > now) {
+          return;
+        }
+        if (lastExpressPublicAtRef.current > 0 && now - lastExpressPublicAtRef.current < 15000) {
+          return;
+        }
         if (!cloudConfiguredRef.current) {
           videoOverrideRef.current = {
             items: fsVideos,
-            expiresAt: Date.now() + 5 * 60 * 1000
+            expiresAt: now + 5 * 60 * 1000
           };
         }
         setVideoBanners(fsVideos);
       },
       onSettings: (patch) => {
+        const now = Date.now();
+        if (settingsOverrideRef.current && settingsOverrideRef.current.expiresAt > now) {
+          return;
+        }
+        if (lastExpressPublicAtRef.current > 0 && now - lastExpressPublicAtRef.current < 15000) {
+          return;
+        }
         setSettings((prev) => {
           if (!prev) return prev;
           const merged = { ...prev, ...patch };
           if (!cloudConfiguredRef.current) {
             settingsOverrideRef.current = {
               item: merged,
-              expiresAt: Date.now() + 5 * 60 * 1000
+              expiresAt: now + 5 * 60 * 1000
             };
           }
           return merged;
@@ -3325,6 +3440,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(errMsg, 'error');
         return { success: false, error: errMsg };
       }
+      deletedProductIdsRef.current.delete(data.product.id);
+      lastExpressProductsAtRef.current = Date.now();
+      setProducts((prev) => {
+        const exists = prev.some((p) => p.id === data.product.id);
+        return exists
+          ? prev.map((p) => (p.id === data.product.id ? data.product : p))
+          : [data.product, ...prev];
+      });
       await fetchProducts();
       addToast(
         language === 'bn'
@@ -3352,6 +3475,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ sellerId: currentUser.id })
       });
       if (res.ok) {
+        deletedProductIdsRef.current.add(id);
+        lastExpressProductsAtRef.current = Date.now();
+        setProducts((prev) => prev.filter((p) => p.id !== id));
         addToast(language === 'bn' ? 'পণ্য মুছে ফেলা হয়েছে।' : 'Product deleted from store.', 'info');
         await fetchProducts();
         return true;
@@ -4364,6 +4490,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (res.ok) {
         const saved = await res.json().catch(() => null);
         if (saved?.product?.id) {
+          deletedProductIdsRef.current.delete(saved.product.id);
+          lastExpressProductsAtRef.current = Date.now();
           setProducts((prev) => {
             const exists = prev.some((p) => p.id === saved.product.id);
             return exists
@@ -4492,6 +4620,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: getAdminHeaders()
       });
       if (res.ok) {
+        deletedProductIdsRef.current.add(id);
+        lastExpressProductsAtRef.current = Date.now();
         setProducts((prev) => prev.filter((p) => p.id !== id));
         void deleteProductInFirestore(id);
         addToast('Product deleted', 'info');

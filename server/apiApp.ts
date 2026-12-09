@@ -308,18 +308,42 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       return id.length > 6 ? `${id.slice(0, 4)}***${id.slice(-3)}` : id;
     };
 
-    const resolveMethodKey = (net?: string, methodId?: string): string => {
-      const text = `${methodId || ''} ${net || ''}`.toLowerCase();
-      if (text.includes('bkash')) return 'bkash';
-      if (text.includes('nagad')) return 'nagad';
-      if (text.includes('rocket') || text.includes('dbbl')) return 'rocket';
-      if (text.includes('upay')) return 'upay';
-      if (text.includes('binance')) return 'binance';
-      if (text.includes('trc')) return 'trc20';
-      if (text.includes('sol')) return 'sol';
-      if (text.includes('poly') || text.includes('matic')) return 'polygon';
-      if (text.includes('erc')) return 'erc20';
-      return 'bep20';
+    const resolveMethodKey = (net?: string, methodId?: string, txHash?: string): string => {
+      const s = `${net || ''} ${methodId || ''}`.toLowerCase().trim();
+      const tx = String(txHash || '').toUpperCase().trim();
+      if (s.includes('bkash') || s.includes('b-kash') || s.includes('বিকাশ') || /\bbks\b/.test(s) || tx.startsWith('BKS-')) {
+        return 'bkash';
+      }
+      if (s.includes('nagad') || s.includes('নগদ') || /\bngd\b/.test(s) || tx.startsWith('NGD-')) {
+        return 'nagad';
+      }
+      if (s.includes('rocket') || s.includes('dbbl') || s.includes('রকেট') || s.includes('ডাচ') || /\brkt\b/.test(s) || tx.startsWith('RKT-')) {
+        return 'rocket';
+      }
+      if (s.includes('upay') || s.includes('উপায়') || s.includes('উপায়') || /\bucb\b/.test(s) || /\bupy\b/.test(s) || tx.startsWith('UPY-')) {
+        return 'upay';
+      }
+      if (s.includes('binance') || s.includes('বাইনান্স')) return 'binance';
+      if (s.includes('bybit')) return 'bybit';
+      if (/\bokx\b/.test(s)) return 'okx';
+      if (s.includes('bep20') || s.includes('bep-20') || s.includes('bep 20') || /\bbsc\b/.test(s) || /\bbnb\b/.test(s)) {
+        return 'bep20';
+      }
+      if (s.includes('trc20') || s.includes('trc-20') || s.includes('trc 20') || s.includes('tron') || /\btrx\b/.test(s)) {
+        return 'trc20';
+      }
+      if (s.includes('solana') || /\bsol\b/.test(s)) return 'sol';
+      if (s.includes('poly') || s.includes('matic')) return 'polygon';
+      if (s.includes('erc20') || s.includes('erc-20') || s.includes('erc 20') || s.includes('ethereum') || /\beth\b/.test(s)) {
+        return 'erc20';
+      }
+      if (s.includes('toncoin') || /\bton\b/.test(s)) return 'ton';
+      if (s.includes('arbitrum') || /\barb\b/.test(s)) return 'arb';
+      if (s.includes('optimism') || /\bop\b/.test(s)) return 'op';
+      if (s.includes('base main') || /\bbase\b/.test(s)) return 'base';
+      if (s.includes('avax') || s.includes('avalanche')) return 'avax';
+      if (s.includes('bitcoin') || /\bbtc\b/.test(s)) return 'btc';
+      return 'usdt';
     };
 
     const liveBdtRate = Math.max(1, Number(db.getSettings().bdtExchangeRate || 120));
@@ -330,7 +354,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       .filter((d) => d.status !== 'rejected')
       .map((d) => {
         const u = userMap.get(d.userId);
-        const methodKey = resolveMethodKey(d.network);
+        const methodKey = resolveMethodKey(d.network, undefined, d.txHash);
         const appliedRate = Number(d.bdtRate || liveBdtRate);
         const computedBdt = d.amountBdt ?? Number((d.amount * appliedRate).toFixed(2));
         const isBdChannel = ['bkash', 'nagad', 'rocket', 'upay'].includes(methodKey);
@@ -357,7 +381,7 @@ export function createApiApp(hooks: ApiAppHooks = {}): Express {
       .filter((w) => w.status !== 'rejected')
       .map((w) => {
         const u = userMap.get(w.userId);
-        const methodKey = resolveMethodKey(w.network, w.methodId);
+        const methodKey = resolveMethodKey(w.network, w.methodId, w.txHash);
         const appliedRate = Number(w.bdtRate || liveBdtRate);
         const computedBdt = w.amountBdt ?? Number((w.amount * appliedRate).toFixed(2));
         const isBdChannel =

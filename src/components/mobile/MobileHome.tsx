@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { VerifiedBadge } from '../VerifiedBadge';
 import { VolumeVBadge } from '../VolumeVBadge';
-import { DepositMarketLogo } from '../DepositMarketLogo';
+import { DepositMarketLogo, resolveDepositLogoKey } from '../DepositMarketLogo';
 import {
   DEFAULT_VIDEO_THUMBNAIL,
   getYouTubeEmbedUrl,
@@ -221,12 +221,19 @@ export const MobileHome: React.FC = () => {
               : Number((currentHighlight.amount * hlRate).toFixed(2));
           const hlSuccess = currentHighlight.status === 'Success';
           const hlIsDeposit = currentHighlight.type === 'deposit';
+          const hlNetworkKey = resolveDepositLogoKey(
+            [currentHighlight.network, currentHighlight.methodId].filter(Boolean).join(' ')
+          );
+          const hlIsBdtPrimary =
+            currentHighlight.currency === 'BDT' ||
+            ['bkash', 'nagad', 'rocket', 'upay'].includes(hlNetworkKey);
           return (
             <div className="px-3 py-2 bg-emerald-950/25 border-b border-emerald-500/15 flex items-center justify-between gap-2 text-[11px]">
               <div className="flex items-center space-x-2 min-w-0">
                 <DepositMarketLogo
-                  network={currentHighlight.methodId || currentHighlight.network}
-                  className="w-4 h-4 rounded shrink-0"
+                  logoKey={hlNetworkKey}
+                  network={currentHighlight.network}
+                  className="w-5 h-5 rounded-md shrink-0 shadow-sm"
                 />
                 <span className="text-slate-200 font-semibold truncate">
                   {currentHighlight.userName} ({currentHighlight.userIdMasked})
@@ -251,12 +258,25 @@ export const MobileHome: React.FC = () => {
                 </span>
               </div>
               <div className="text-right shrink-0 ml-2 tabular-nums">
-                <span className="font-black text-emerald-400">
-                  ৳{hlBdt.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                </span>
-                <span className="text-[10px] text-slate-400 font-semibold ml-1">
-                  (${currentHighlight.amount.toFixed(2)})
-                </span>
+                {hlIsBdtPrimary ? (
+                  <>
+                    <span className="font-black text-emerald-400">
+                      ৳{hlBdt.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-semibold ml-1">
+                      (${currentHighlight.amount.toFixed(2)})
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-black text-white">
+                      ${currentHighlight.amount.toFixed(2)}
+                    </span>
+                    <span className="text-[10px] text-emerald-400 font-semibold ml-1">
+                      (৳{hlBdt.toLocaleString(undefined, { maximumFractionDigits: 0 })})
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           );
@@ -278,9 +298,12 @@ export const MobileHome: React.FC = () => {
                   typeof item.amountBdt === 'number'
                     ? item.amountBdt
                     : Number((item.amount * itemRate).toFixed(2));
+                const itemLogoKey = resolveDepositLogoKey(
+                  [item.network, item.methodId].filter(Boolean).join(' ')
+                );
                 const isBdtPrimary =
                   item.currency === 'BDT' ||
-                  ['bkash', 'nagad', 'rocket', 'upay'].includes(String(item.methodId || '').toLowerCase());
+                  ['bkash', 'nagad', 'rocket', 'upay'].includes(itemLogoKey);
 
                 const formattedTime = new Date(item.timestamp).toLocaleTimeString([], {
                   hour: '2-digit',
@@ -299,7 +322,8 @@ export const MobileHome: React.FC = () => {
                     <div className="flex items-center space-x-2.5 min-w-0">
                       <div className="relative shrink-0">
                         <DepositMarketLogo
-                          network={item.methodId || item.network}
+                          logoKey={itemLogoKey}
+                          network={item.network}
                           className="w-8 h-8 rounded-lg shadow-sm"
                         />
                         <span

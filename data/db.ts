@@ -1040,22 +1040,10 @@ class DatabaseManager {
                 }
               }
             }
-            const cleanBalance =
-              u.id === 'CEG-882941' && (restUser.balance === 2507.55 || restUser.balance === 48.5)
-                ? 0
-                : Number(restUser.balance || 0);
-            const cleanDeposited =
-              u.id === 'CEG-882941' && (restUser.balance === 2507.55 || restUser.balance === 48.5)
-                ? 0
-                : Number(restUser.totalDeposited || 0);
-            const cleanEarned =
-              u.id === 'CEG-882941' && (restUser.balance === 2507.55 || restUser.balance === 48.5)
-                ? 0
-                : Number(restUser.totalEarned || 0);
-            const cleanWithdrawn =
-              u.id === 'CEG-882941' && (restUser.balance === 2507.55 || restUser.balance === 48.5)
-                ? 0
-                : Number(restUser.totalWithdrawn || 0);
+            const cleanBalance = Number(restUser.balance || 0);
+            const cleanDeposited = Number(restUser.totalDeposited || 0);
+            const cleanEarned = Number(restUser.totalEarned || 0);
+            const cleanWithdrawn = Number(restUser.totalWithdrawn || 0);
             const cleanStateSeq =
               Number.isFinite(Number(restUser.stateSeq)) && Number(restUser.stateSeq) >= 1
                 ? Math.floor(Number(restUser.stateSeq))
@@ -1446,7 +1434,8 @@ class DatabaseManager {
       try {
         const remoteParsed = await this.fetchCloudSnapshot();
         if (remoteParsed && typeof remoteParsed === 'object' && Array.isArray(remoteParsed.users)) {
-          this.data = this.normalizeLoadedData(remoteParsed);
+          const normalizedRemote = this.normalizeLoadedData(remoteParsed);
+          this.data = this.mergeHydratedData(this.data, normalizedRemote);
           this.rebuildIndexes();
           this.syncAllUsersVolumeVBadge();
           this.ensureDirExists();
@@ -1469,6 +1458,94 @@ class DatabaseManager {
     })();
 
     return this.hydrationPromise;
+  }
+
+  private mergeHydratedData(current: DatabaseSchema, remote: DatabaseSchema): DatabaseSchema {
+    const rankTxStatus = (s?: string) => (s === 'approved' || s === 'rejected' || s === 'completed' ? 3 : 1);
+    const rankOrderStatus = (s?: string) => (s === 'completed' || s === 'cancelled' ? 3 : 1);
+
+    const mergeById = <T extends { id: string }>(
+      localList: T[],
+      remoteList: T[],
+      resolveConflict: (localItem: T, remoteItem: T) => T
+    ): T[] => {
+      const map = new Map<string, T>();
+      for (const item of localList || []) {
+        if (item?.id) map.set(item.id, item);
+      }
+      for (const item of remoteList || []) {
+        if (!item?.id) continue;
+        const existing = map.get(item.id);
+        map.set(item.id, existing ? resolveConflict(existing, item) : item);
+      }
+      return Array.from(map.values());
+    };
+
+    const pickNewerHydratedUser = (localUser: User, remoteUser: User): User => {
+      const lSeq = Number(localUser.stateSeq || 0);
+      const rSeq = Number(remoteUser.stateSeq || 0);
+      if (rSeq > lSeq) return { ...localUser, ...remoteUser };
+      if (lSeq > rSeq) return { ...remoteUser, ...localUser };
+      const lAt = Number(localUser.stateAt || 0);
+      const rAt = Number(remoteUser.stateAt || 0);
+      if (rAt > lAt) return { ...localUser, ...remoteUser };
+      if (lAt > rAt) return { ...remoteUser, ...localUser };
+      const lFoot =
+        Number(localUser.balance || 0) +
+        Number(localUser.totalDeposited || 0) +
+        Number(localUser.totalWithdrawn || 0) +
+        Number(localUser.totalEarned || 0);
+      const rFoot =
+        Number(remoteUser.balance || 0) +
+        Number(remoteUser.totalDeposited || 0) +
+        Number(remoteUser.totalWithdrawn || 0) +
+        Number(remoteUser.totalEarned || 0);
+      return lFoot > rFoot ? { ...remoteUser, ...localUser } : { ...localUser, ...remoteUser };
+    };
+
+    return {
+      ...remote,
+      users: mergeById(current.users, remote.users, pickNewerHydratedUser),
+      userPasswordHashes: {
+        ...(current.userPasswordHashes || {}),
+        ...(remote.userPasswordHashes || {})
+      },
+      deposits: mergeById(current.deposits, remote.deposits, (l, r) =>
+        rankTxStatus(r.status) >= rankTxStatus(l.status) ? { ...l, ...r } : { ...r, ...l }
+      ).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+      withdrawals: mergeById(current.withdrawals, remote.withdrawals, (l, r) =>
+        rankTxStatus(r.status) >= rankTxStatus(l.status) ? { ...l, ...r } : { ...r, ...l }
+      ).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+      orders: mergeById(current.orders, remote.orders, (l, r) => {
+        const base = rankOrderStatus(r.status) >= rankOrderStatus(l.status) ? { ...l, ...r } : { ...r, ...l };
+        return {
+          ...base,
+          daysClaimed: Math.max(l.daysClaimed || 0, r.daysClaimed || 0),
+          totalEarnedFromOrder: Math.max(l.totalEarnedFromOrder || 0, r.totalEarnedFromOrder || 0)
+        };
+      }).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+      transactions: mergeById(current.transactions, remote.transactions, (l, r) =>
+        rankTxStatus(r.status) >= rankTxStatus(l.status) ? { ...l, ...r } : { ...r, ...l }
+      ).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+      claims: mergeById(current.claims, remote.claims, (l, r) => ({ ...l, ...r })),
+      referrals: mergeById(current.referrals, remote.referrals, (l, r) => ({
+        ...l,
+        ...r,
+        commissionEarned: Math.max(l.commissionEarned || 0, r.commissionEarned || 0),
+        ...(typeof l.firstTaskBonusEarned === 'number' || typeof r.firstTaskBonusEarned === 'number'
+          ? { firstTaskBonusEarned: Math.max(l.firstTaskBonusEarned || 0, r.firstTaskBonusEarned || 0) }
+          : {})
+      })),
+      productComments: mergeById(current.productComments || [], remote.productComments || [], (l, r) => ({
+        ...l,
+        ...r
+      })),
+      auditLogs: mergeById(current.auditLogs || [], remote.auditLogs || [], (l, r) => ({ ...l, ...r })).slice(-300),
+      notificationLogs: mergeById(current.notificationLogs || [], remote.notificationLogs || [], (l, r) => ({
+        ...l,
+        ...r
+      })).slice(-300)
+    };
   }
 
   public shouldFlushSynchronously(): boolean {
@@ -2883,7 +2960,8 @@ class DatabaseManager {
       ...(cleanOptions && cleanOptions.length > 0 ? { customOptions: cleanOptions } : {}),
       ...(cleanFeatures ? { features: cleanFeatures } : {}),
       id: this.makeUniqueId('prod'),
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
     };
     this.data.products.unshift(newProduct);
     this.save();
@@ -3071,6 +3149,7 @@ class DatabaseManager {
         delete product.deliveryCharge;
       }
     }
+    cleanUpdates.updatedAt = new Date().toISOString();
     Object.assign(product, cleanUpdates);
     this.save();
     this.logAudit('PRODUCT_UPDATED', `Product updated: ${product.title} (Price: $${product.price} USDT)`);

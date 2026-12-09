@@ -79,6 +79,7 @@ export interface Product {
   sellerName?: string;
   sellerVerified?: boolean;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type OrderStatus = 'completed' | 'processing' | 'cancelled';

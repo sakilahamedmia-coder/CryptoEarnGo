@@ -368,7 +368,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'country', 'updatedAt'])
           )
         );
-      allow delete: if isAdmin() && isValidId(uid);
+      allow delete: if false;
     }
 
     // Strictly Isolated User PII & RBAC Role
@@ -398,7 +398,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
           )
         );
-      allow delete: if isAdmin() && isValidId(uid);
+      allow delete: if false;
     }
 
     // Admin RBAC Membership
@@ -531,7 +531,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'stateSeq', 'walletToken', 'updatedAt'])
           )
         );
-      allow delete: if isAdmin() && isValidId(uid);
+      allow delete: if false;
     }
 
     // Real-Time Synchronized Transaction Ledger (Owner can create pending/debit entries; Admin settles updates)
