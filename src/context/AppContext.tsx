@@ -771,20 +771,33 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(() => loadPersistedUserSnapshot());
+  const [adminUserId, setAdminUserId] = useState<string | null>(() => {
+    const snap = loadPersistedUserSnapshot();
+    const adm = loadPersistedAdminSession();
+    if (!adm?.token || !adm?.userId) return null;
+    if (snap && snap.id === adm.userId && !snap.isVerified) return null;
+    return adm.userId;
+  });
   const [isAdmin, setIsAdmin] = useState<boolean>(() => {
     const snap = loadPersistedUserSnapshot();
     const adm = loadPersistedAdminSession();
-    return Boolean(snap?.isVerified && adm && adm.userId === snap.id && adm.token);
+    if (!adm?.token || !adm?.userId) return false;
+    if (snap && snap.id === adm.userId && !snap.isVerified) return false;
+    return Boolean(snap?.isVerified || adm.userId);
   });
   const [adminToken, setAdminToken] = useState<string | null>(() => {
     const snap = loadPersistedUserSnapshot();
     const adm = loadPersistedAdminSession();
-    return snap?.isVerified && adm && adm.userId === snap.id && adm.token ? adm.token : null;
+    if (!adm?.token || !adm?.userId) return null;
+    if (snap && snap.id === adm.userId && !snap.isVerified) return null;
+    return adm.token;
   });
   const [isProfileAdminOpen, setIsProfileAdminOpen] = useState<boolean>(() => {
     const snap = loadPersistedUserSnapshot();
     const adm = loadPersistedAdminSession();
-    return Boolean(snap?.isVerified && adm && adm.userId === snap.id && adm.token && adm.isOpen);
+    if (!adm?.token || !adm?.userId || !adm?.isOpen) return false;
+    if (snap && snap.id === adm.userId && !snap.isVerified) return false;
+    return true;
   });
   const [viewMode, setViewMode] = useState<'mobile' | 'admin' | 'split'>('mobile');
   const [activeMobileTab, setActiveMobileTab] = useState<'home' | 'products' | 'wallet' | 'profile'>(() => {
@@ -793,7 +806,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const snap = loadPersistedUserSnapshot();
     const adm = loadPersistedAdminSession();
-    if (snap?.isVerified && adm && adm.userId === snap.id && adm.token && adm.isOpen) {
+    if (adm?.token && adm?.userId && adm?.isOpen && (!snap || snap.id !== adm.userId || snap.isVerified)) {
       return 'profile';
     }
     return 'home';
@@ -1177,13 +1190,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const getAdminHeaders = useCallback(
     (tokenOverride?: string | null): Record<string, string> => {
       const token = tokenOverride ?? adminToken;
+      const effectiveAdminId = adminUserId || (currentUser?.isVerified ? currentUser.id : undefined);
       return {
         'Content-Type': 'application/json',
         ...(token ? { 'x-admin-token': token } : {}),
-        ...(currentUser?.id ? { 'x-user-id': currentUser.id } : {})
+        ...(effectiveAdminId ? { 'x-user-id': effectiveAdminId } : {})
       };
     },
-    [adminToken, currentUser?.id]
+    [adminToken, adminUserId, currentUser?.id, currentUser?.isVerified]
   );
 
   // Fetch Demo Users (for Mobile profile test account switch)
@@ -1216,7 +1230,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const fetchAdminData = useCallback(
     async (tokenOverride?: string | null, userIdOverride?: string | null) => {
       const activeToken = tokenOverride ?? adminToken;
-      const activeUserId = userIdOverride ?? currentUser?.id;
+      const activeUserId =
+        userIdOverride ?? adminUserId ?? (currentUser?.isVerified ? currentUser.id : undefined);
       if (!activeToken) return;
 
       const headers: Record<string, string> = {
@@ -1243,6 +1258,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           persistAdminSession(null);
           setIsAdmin(false);
           setAdminToken(null);
+          setAdminUserId(null);
           if (statsRes.status === 403) {
             setIsProfileAdminOpen(false);
           }
@@ -1304,7 +1320,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.error('Failed to fetch admin data:', e);
       }
     },
-    [adminToken, currentUser?.id, addToast]
+    [adminToken, adminUserId, currentUser?.id, currentUser?.isVerified, addToast]
   );
 
   const refreshAllData = useCallback(async () => {
@@ -1445,26 +1461,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 await fetchUserData(effectiveUser.id);
 
                 const savedAdmin = loadPersistedAdminSession();
-                if (
-                  effectiveUser?.isVerified &&
-                  savedAdmin &&
-                  savedAdmin.userId === effectiveUser.id &&
-                  savedAdmin.token
-                ) {
+                const canRestoreAdmin =
+                  Boolean(savedAdmin?.token && savedAdmin?.userId) &&
+                  (savedAdmin!.userId !== effectiveUser.id || Boolean(effectiveUser?.isVerified));
+                if (canRestoreAdmin && savedAdmin) {
+                  setAdminUserId(savedAdmin.userId);
                   setAdminToken(savedAdmin.token);
                   setIsAdmin(true);
                   if (isAdminPath || savedAdmin.isOpen) {
                     setActiveMobileTab('profile');
                     setIsProfileAdminOpen(true);
                   }
-                  await fetchAdminData(savedAdmin.token, effectiveUser.id);
+                  await fetchAdminData(savedAdmin.token, savedAdmin.userId);
                 } else if (isAdminPath) {
                   setActiveMobileTab('profile');
-                  if (effectiveUser?.isVerified) {
-                    setIsProfileAdminOpen(true);
-                  } else {
-                    addToast('Admin Panel is restricted to verified accounts only!', 'warning');
-                  }
+                  setIsProfileAdminOpen(true);
                 }
               }
             } else if (snapshot) {
@@ -1511,23 +1522,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Keep persisted admin session synchronized while verified admin stays active
   useEffect(() => {
     if (isAuthChecking) return;
-    if (isAdmin && adminToken && currentUser?.id && currentUser.isVerified) {
+    const activeAdmId = adminUserId || (currentUser?.isVerified ? currentUser.id : null);
+    if (isAdmin && adminToken && activeAdmId) {
       persistAdminSession({
         token: adminToken,
-        userId: currentUser.id,
+        userId: activeAdmId,
         isOpen: isProfileAdminOpen
       });
     }
-  }, [isAuthChecking, isAdmin, adminToken, currentUser?.id, currentUser?.isVerified, isProfileAdminOpen]);
+  }, [isAuthChecking, isAdmin, adminToken, adminUserId, currentUser?.id, currentUser?.isVerified, isProfileAdminOpen]);
 
-  // Auto-lock Admin Panel if user logs out while active or loses verified status
+  // Auto-lock Admin Panel if admin owner loses verified status or logs out without an active verified admin session
   useEffect(() => {
     if (isAuthChecking) return;
-    if ((currentUser && !currentUser.isVerified) || (!currentUser && isAdmin)) {
+    const ownerLostVerification = Boolean(
+      currentUser &&
+      adminUserId &&
+      currentUser.id === adminUserId &&
+      !currentUser.isVerified
+    );
+    const missingAdminContext = Boolean(isAdmin && (!adminToken || (!currentUser && !adminUserId)));
+    if (ownerLostVerification || missingAdminContext) {
       persistAdminSession(null);
       setIsProfileAdminOpen(false);
       setIsAdmin(false);
       setAdminToken(null);
+      setAdminUserId(null);
       setSellerOrders([]);
       setAdminStats(null);
       setAllUsers([]);
@@ -1538,21 +1558,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAuditLogs([]);
       setAdminNotificationLogs([]);
     }
-  }, [isAuthChecking, isAdmin, currentUser?.id, currentUser?.isVerified]);
+  }, [isAuthChecking, isAdmin, adminToken, adminUserId, currentUser?.id, currentUser?.isVerified]);
 
   const openProfileAdminPanel = useCallback(() => {
-    if (currentUser && !currentUser.isVerified) {
-      addToast('Only verified accounts can access the Admin Panel from Profile.', 'error');
-      return;
-    }
     setActiveMobileTab('profile');
     setIsProfileAdminOpen(true);
-  }, [currentUser, addToast]);
+  }, []);
 
   // Refs for rock-solid SSE connection without teardown/reconnect churn on user updates
   const currentUserRef = useRef<User | null>(currentUser);
   const isAdminRef = useRef<boolean>(isAdmin);
   const adminTokenRef = useRef<string | null>(adminToken);
+  const adminUserIdRef = useRef<string | null>(adminUserId);
+  currentUserRef.current = currentUser;
+  isAdminRef.current = isAdmin;
+  adminTokenRef.current = adminToken;
+  adminUserIdRef.current = adminUserId;
   const fetchUserDataRef = useRef(fetchUserData);
   const fetchAdminDataRef = useRef(fetchAdminData);
   const fetchProductsRef = useRef(fetchProducts);
@@ -1571,6 +1592,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     adminTokenRef.current = adminToken;
   }, [adminToken]);
+  useEffect(() => {
+    adminUserIdRef.current = adminUserId;
+  }, [adminUserId]);
   useEffect(() => {
     fetchUserDataRef.current = fetchUserData;
     fetchAdminDataRef.current = fetchAdminData;
@@ -1802,24 +1826,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             fetchUserDataRef.current(activeUser.id);
           }
           if (activeAdmin && withdrawal?.id) {
-            setAllWithdrawals(prev => mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true));
+            setAllWithdrawals(prev => {
+              const next = mergeWithdrawalsList(prev, [withdrawal], settledWithdrawalsRef.current, true);
+              const pendingWths = next.filter(w => w.status === 'pending');
+              setAdminStats(stats =>
+                stats
+                  ? {
+                      ...stats,
+                      pendingWithdrawalsCount: pendingWths.length,
+                      pendingWithdrawalsAmount: Number(
+                        pendingWths.reduce((sum, w) => sum + Number(w.amount || 0), 0).toFixed(2)
+                      )
+                    }
+                  : stats
+              );
+              return next;
+            });
             if (wthTxs.length > 0) {
               setAllTransactions(prev => mergeTransactionsList(prev, wthTxs, true));
             }
             if (user?.id) {
               setAllUsers(prev => mergeUsersList(prev, [user], true));
             }
-            setAdminStats(prev =>
-              prev
-                ? {
-                    ...prev,
-                    pendingWithdrawalsCount: (prev.pendingWithdrawalsCount || 0) + 1,
-                    pendingWithdrawalsAmount: Number(
-                      ((prev.pendingWithdrawalsAmount || 0) + Number(withdrawal.amount || 0)).toFixed(2)
-                    )
-                  }
-                : prev
-            );
             const wthLabel = withdrawal.currency === 'BDT' && withdrawal.amountBdt
               ? `৳${Number(withdrawal.amountBdt).toFixed(0)} BDT (${withdrawal.network || 'BDT'})`
               : `$${Number(withdrawal.amount || 0).toFixed(2)} USDT`;
@@ -2536,7 +2564,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           fetchPublicFeed(),
           ...(tickCount % 2 === 0 ? [fetchProductComments(), fetchVerifiedAgents()] : []),
           ...(currentUser?.id ? [fetchUserData(currentUser.id)] : []),
-          ...(isAdmin && adminToken ? [fetchAdminData(adminToken)] : [])
+          ...(isAdmin && adminToken ? [fetchAdminData(adminToken, adminUserId)] : [])
         ]);
       } finally {
         isTicking = false;
@@ -2547,6 +2575,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     currentUser?.id,
     isAdmin,
     adminToken,
+    adminUserId,
     fetchPublicData,
     fetchProducts,
     fetchProductComments,
@@ -3129,6 +3158,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsProfileAdminOpen(false);
     setIsAdmin(false);
     setAdminToken(null);
+    setAdminUserId(null);
     setUserOrders([]);
     setSellerOrders([]);
     setUserDeposits([]);
@@ -3141,11 +3171,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const adminLogin = async (password: string, email: string = ''): Promise<boolean> => {
-    if (currentUser && !currentUser.isVerified) {
-      addToast('Only verified accounts can access the Admin Panel.', 'error');
-      return false;
-    }
-    const identifier = String(email || currentUser?.name || currentUser?.email || '').trim();
+    const explicitIdentifier = String(email || '').trim();
+    const identifier =
+      explicitIdentifier ||
+      (currentUser?.isVerified ? String(currentUser.name || currentUser.email || '').trim() : '');
     if (!identifier || !password) {
       addToast('Please enter your verified username/email and password.', 'error');
       return false;
@@ -3158,7 +3187,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           email: identifier,
           username: identifier,
           password,
-          ...(currentUser?.id ? { userId: currentUser.id } : {})
+          ...(!explicitIdentifier && currentUser?.isVerified && currentUser?.id ? { userId: currentUser.id } : {})
         })
       });
       const data = await parseJsonSafe(res);
@@ -3172,14 +3201,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
       if (data.user) {
-        applyUserStateUpdate(data.user, data.userSessionToken);
+        applyUserStateUpdate(data.user, data.userSessionToken, { force: true });
         await fetchUserData(data.user.id);
       }
+      isAdminRef.current = true;
+      adminTokenRef.current = data.token;
+      adminUserIdRef.current = resolvedUser.id;
       persistAdminSession({
         token: data.token,
         userId: resolvedUser.id,
         isOpen: isProfileAdminOpen
       });
+      setAdminUserId(resolvedUser.id);
       setAdminToken(data.token);
       setIsAdmin(true);
       await fetchAdminData(data.token, resolvedUser.id);
@@ -3201,6 +3234,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     persistAdminSession(null);
     setIsAdmin(false);
     setAdminToken(null);
+    setAdminUserId(null);
     setAdminStats(null);
     setAllUsers([]);
     setAllDeposits([]);
@@ -3227,18 +3261,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addToast(data.error || 'Failed to change password', 'error');
         return { success: false, error: data.error };
       }
+      const activeAdmId = adminUserId || (currentUser?.isVerified ? currentUser.id : undefined);
       if (data.token) {
         setAdminToken(data.token);
-        if (currentUser?.id) {
+        if (activeAdmId) {
           persistAdminSession({
             token: data.token,
-            userId: currentUser.id,
+            userId: activeAdmId,
             isOpen: isProfileAdminOpen
           });
         }
       }
       addToast('Admin password updated successfully!', 'success');
-      await fetchAdminData(data.token, currentUser?.id);
+      await fetchAdminData(data.token, activeAdmId);
       return { success: true };
     } catch (e: any) {
       addToast(e.message || 'Password update error', 'error');
@@ -3628,7 +3663,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: currentUser.id, amount, toAddress, methodId })
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
         addToast(data.error || 'Withdrawal failed', 'error');
         return { success: false, error: data.error };
@@ -3642,9 +3677,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           mergeWithdrawalsList(prev, [data.withdrawal], settledWithdrawalsRef.current, true)
         );
         if (isAdmin) {
-          setAllWithdrawals((prev) =>
-            mergeWithdrawalsList(prev, [data.withdrawal], settledWithdrawalsRef.current, true)
-          );
+          setAllWithdrawals((prev) => {
+            const next = mergeWithdrawalsList(prev, [data.withdrawal], settledWithdrawalsRef.current, true);
+            const pendingWths = next.filter((w) => w.status === 'pending');
+            setAdminStats((stats) =>
+              stats
+                ? {
+                    ...stats,
+                    pendingWithdrawalsCount: pendingWths.length,
+                    pendingWithdrawalsAmount: Number(
+                      pendingWths.reduce((sum, w) => sum + Number(w.amount || 0), 0).toFixed(2)
+                    )
+                  }
+                : stats
+            );
+            return next;
+          });
         }
         void syncWithdrawalToFirestore(data.withdrawal, firebaseUser?.uid);
       }
@@ -3662,7 +3710,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await Promise.all([
         fetchUserData(currentUser.id),
         fetchPublicFeed(),
-        ...(isAdmin && adminToken ? [fetchAdminData(adminToken)] : [])
+        ...(isAdmin && adminToken ? [fetchAdminData(adminToken, adminUserId || currentUser.id)] : [])
       ]);
       const label = data.withdrawal?.network || methodId || 'Mobile Banking';
       const amtText = data.withdrawal?.amountBdt

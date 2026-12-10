@@ -2374,6 +2374,7 @@ class DatabaseManager {
     }
 
     this.save();
+    if (!IS_SERVERLESS_RUNTIME) this.flushSync();
     this.logAudit('USER_REGISTERED', `New user registered: ${newUser.name} (${newUser.id})`);
     this.broadcast('user_registered', newUser);
     if (referrer && referralRecord) {
@@ -2385,6 +2386,26 @@ class DatabaseManager {
       });
     }
     return newUser;
+  }
+
+  public ensureOwnerAdminVerified(userId: string): User | undefined {
+    const user = this.getUserById(userId);
+    if (!user) return undefined;
+    let changed = false;
+    if (!user.isVerified) {
+      user.isVerified = true;
+      changed = true;
+    }
+    if (user.role !== 'admin') {
+      user.role = 'admin';
+      changed = true;
+    }
+    if (changed) {
+      this.touchUserState(user);
+      this.save();
+      if (!IS_SERVERLESS_RUNTIME) this.flushSync();
+    }
+    return user;
   }
 
   public adminCreateVerifiedUser(input: {
@@ -3826,6 +3847,7 @@ class DatabaseManager {
     this.data.transactions.unshift(pendingDepTx);
 
     this.save();
+    if (!IS_SERVERLESS_RUNTIME) this.flushSync();
     this.logAudit(
       'DEPOSIT_SUBMITTED',
       `Deposit of $${amount} (৳${amountBdt.toLocaleString()} BDT) ${netLabel} submitted by ${user.name} (${user.id}). TxHash: ${txHash.slice(0, 10)}...`
@@ -3885,6 +3907,7 @@ class DatabaseManager {
     this.touchUserState(user);
 
     this.save();
+    if (!IS_SERVERLESS_RUNTIME) this.flushSync();
     this.logAudit('DEPOSIT_APPROVED', `Admin approved deposit ${deposit.id} ($${deposit.amount} USDT) for ${user.name}`);
     this.broadcast('deposit_updated', { deposit, user, transaction: depositTx });
     this.emitTransactionEvent(txEvent, depositTx, user);
@@ -3931,6 +3954,7 @@ class DatabaseManager {
     }
 
     this.save();
+    if (!IS_SERVERLESS_RUNTIME) this.flushSync();
     this.logAudit('DEPOSIT_REJECTED', `Admin rejected deposit ${deposit.id}. Reason: ${deposit.notes}`);
     this.broadcast('deposit_updated', { deposit, ...(user ? { user } : {}), transaction: depositTx });
     this.emitTransactionEvent(txEvent, depositTx, user);
@@ -4057,6 +4081,7 @@ class DatabaseManager {
     this.data.transactions.unshift(wthTx);
 
     this.save();
+    if (!IS_SERVERLESS_RUNTIME) this.flushSync();
     this.logAudit(
       'WITHDRAWAL_REQUESTED',
       `User ${user.name} (${user.id}) requested ৳${roundedBdt.toFixed(2)} BDT ($${usdtAmount.toFixed(2)} USDT) via ${selectedMethod.name} to ${cleanNumber}`
@@ -4125,6 +4150,7 @@ class DatabaseManager {
     this.touchUserState(user);
 
     this.save();
+    if (!IS_SERVERLESS_RUNTIME) this.flushSync();
     this.logAudit('WITHDRAWAL_APPROVED', `Admin approved ${withdrawal.network} withdrawal ${withdrawal.id} ($${withdrawal.amount} USDT) for ${user.name}`);
     this.broadcast('withdrawal_updated', { withdrawal, user, transaction: tx });
     this.emitTransactionEvent(txEvent, tx, user);
@@ -4171,6 +4197,7 @@ class DatabaseManager {
     const affectedTxs = [refundTx, ...(tx ? [tx] : [])];
 
     this.save();
+    if (!IS_SERVERLESS_RUNTIME) this.flushSync();
     this.logAudit('WITHDRAWAL_REJECTED', `Admin rejected withdrawal ${withdrawal.id}. Balance refunded to ${user.name}`);
     this.broadcast('withdrawal_updated', { withdrawal, user, transaction: refundTx, transactions: affectedTxs });
     if (tx) {
@@ -4880,7 +4907,17 @@ class DatabaseManager {
       });
     }
     this.save();
+    if (!IS_SERVERLESS_RUNTIME) this.flushSync();
     return token;
+  }
+
+  private verifyAdminPassword(password: string): boolean {
+    const candidate = String(password || '');
+    const stored = String(this.data.adminPassword || '');
+    if (!candidate || !stored) return false;
+    const candidateDigest = crypto.createHash('sha256').update(candidate).digest();
+    const storedDigest = crypto.createHash('sha256').update(stored).digest();
+    return crypto.timingSafeEqual(candidateDigest, storedDigest);
   }
 
   public verifyAdminLoginWithUser(
@@ -4917,7 +4954,7 @@ class DatabaseManager {
         return (
           byNameMatches.find(
             (u) =>
-              cleanPass === this.data.adminPassword ||
+              this.verifyAdminPassword(cleanPass) ||
               (this.hasUserPassword(u.id) && this.verifyUserPassword(u.id, cleanPass))
           ) || byNameMatches[0]
         );
@@ -4925,30 +4962,48 @@ class DatabaseManager {
       return undefined;
     };
 
-    let appUser: User | undefined = userId ? this.getUserById(userId) : undefined;
-    if (!appUser && cleanIdentifier && !isLegacyAdminIdent) {
+    const findAnyByIdentifier = (ident: string): User | undefined => {
+      const clean = ident.trim();
+      const lower = clean.toLowerCase();
+      if (!clean) return undefined;
+      const byId = this.getUserById(clean);
+      if (byId) return byId;
+      const byEmail = this.getUserByEmail(lower);
+      if (byEmail) return byEmail;
+      return this.data.users.find((u) => u.name.trim().toLowerCase() === lower);
+    };
+
+    let appUser: User | undefined;
+
+    if (isLegacyAdminIdent) {
+      if (!this.verifyAdminPassword(cleanPass)) {
+        return null;
+      }
+      const requestedUser = userId ? this.getUserById(userId) : undefined;
+      appUser =
+        (requestedUser && requestedUser.isVerified && requestedUser.status === 'active'
+          ? requestedUser
+          : undefined) ||
+        this.data.users.find((u) => Boolean(u.isVerified) && u.status === 'active' && u.role === 'admin') ||
+        this.data.users.find((u) => Boolean(u.isVerified) && u.status === 'active');
+    } else if (cleanIdentifier) {
       appUser = findVerifiedByIdentifier(cleanIdentifier);
+      if (!appUser) {
+        const matchedAccount = findAnyByIdentifier(cleanIdentifier);
+        if (matchedAccount && (!matchedAccount.isVerified || matchedAccount.status !== 'active')) {
+          throw new Error('Only verified accounts can access the Admin Panel.');
+        }
+        return null;
+      }
+    } else if (userId) {
+      appUser = this.getUserById(userId);
     }
 
     if (!appUser || !appUser.isVerified || appUser.status !== 'active') {
       throw new Error('Only verified accounts can access the Admin Panel.');
     }
 
-    if (!isLegacyAdminIdent && cleanIdentifier) {
-      const matchesCurrent =
-        appUser.name.trim().toLowerCase() === normalizedIdent ||
-        appUser.email.trim().toLowerCase() === normalizedIdent ||
-        appUser.id.trim().toLowerCase() === normalizedIdent;
-      if (!matchesCurrent) {
-        const target = findVerifiedByIdentifier(cleanIdentifier);
-        if (!target) {
-          return null;
-        }
-        appUser = target;
-      }
-    }
-
-    const matchesAdminPass = cleanPass === this.data.adminPassword;
+    const matchesAdminPass = this.verifyAdminPassword(cleanPass);
     const matchesUserPass =
       !isLegacyAdminIdent &&
       this.hasUserPassword(appUser.id) &&

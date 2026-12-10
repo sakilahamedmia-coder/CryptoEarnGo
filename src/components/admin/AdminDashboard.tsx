@@ -73,14 +73,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
   };
 
   // Login form states
-  const [email, setEmail] = useState(() => currentUser?.name || currentUser?.email || '');
+  const [email, setEmail] = useState(() =>
+    currentUser?.isVerified ? currentUser.name || currentUser.email || '' : ''
+  );
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
   React.useEffect(() => {
-    if (!email && currentUser) {
+    if (!email && currentUser?.isVerified) {
       setEmail(currentUser.name || currentUser.email || '');
     }
   }, [currentUser, email]);
@@ -129,41 +131,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
     { id: 'security', label: 'Security & Password', shortLabel: 'Security', icon: KeyRound }
   ];
 
-  // STRICT VERIFIED-ACCOUNT GUARD (allows direct login when signed out, blocks unverified signed-in users)
-  if (currentUser && !currentUser.isVerified) {
-    return (
-      <div
-        className={`${
-          inApp ? 'min-h-full py-8 px-4' : 'min-h-screen p-4'
-        } flex flex-col items-center justify-center bg-slate-950 text-white`}
-      >
-        <div className="w-full max-w-sm bg-slate-900 border border-rose-500/30 rounded-3xl p-6 text-center space-y-4 shadow-2xl">
-          <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mx-auto text-rose-400">
-            <ShieldAlert className="w-7 h-7" />
-          </div>
-          <div className="space-y-1.5">
-            <h2 className="text-base font-black text-white">
-              Verified Account Required
-            </h2>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              The Admin Panel can only be accessed by <span className="text-amber-400 font-bold">Verified</span> accounts using their username &amp; password.
-            </p>
-          </div>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center justify-center space-x-2 border border-slate-700 transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4 text-amber-400" />
-              <span>Back to Profile</span>
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
   const handleAdminAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
@@ -195,6 +162,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ inApp = false, o
               <ArrowLeft className="w-4 h-4 text-amber-400" />
               <span>Back to Profile</span>
             </button>
+          )}
+
+          {currentUser && !currentUser.isVerified && (
+            <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 flex items-start space-x-2.5 text-left">
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-amber-200/90 leading-relaxed">
+                Signed in as <span className="font-bold text-white">{currentUser.name}</span> (not verified). Enter any <span className="font-bold text-amber-300">Verified</span> account&apos;s username/email and password below to open the Admin Panel.
+              </p>
+            </div>
           )}
 
           <div className="text-center space-y-2">
